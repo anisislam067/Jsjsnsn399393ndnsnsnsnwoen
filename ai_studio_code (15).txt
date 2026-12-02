@@ -1,0 +1,1165 @@
+# FIX-INSTRUCTIONS.md
+
+## ফিক্স ১
+- সময় / ফটো নং: Watermark Overlay
+- শট আইডি: Global
+- ফাইল: src/Overlays.tsx
+- জায়গা: Watermark component (লাইন ৩৩-৩৫)
+- সমস্যা: ভাসমান ওয়াটারমার্ক ডান কোণার স্থায়ী ব্যাজের ওপর ওভারল্যাপ করছে।
+- এখন যা আছে:
+```tsx
+  const p = frame / Math.max(1, totalFrames - 1);
+  const floatX = 40 + p * 522;
+  const floatY = 40 + p * 794;
+```
+- যা করতে হবে:
+```tsx
+  const p = frame / Math.max(1, totalFrames - 1);
+  const floatX = 40 + p * 400;
+  const floatY = 760;
+```
+- কেন: ওয়াটারমার্কটি ডানদিকের ব্যাজের সাথে ধাক্কা না খেয়ে স্ক্রিনের নিচ দিয়ে সোজা যাবে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ২
+- সময় / ফটো নং: S01
+- শট আইডি: S01
+- ফাইল: src/fullData.ts
+- জায়গা: S01 এর chars অ্যারে
+- সমস্যা: শিহাবের হাতে ব্যাগ এবং অপ্রয়োজনীয় বাচ্চা ক্যারেক্টার যারা পরে গায়েব হয়ে যায়।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 340,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "upset",
+        "pose": "stand",
+        "look": "right",
+        "objectProp": "bag"
+      },
+      {
+        "id": "sakib",
+        "x": 545,
+        "bottom": 620,
+        "scale": 0.62,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      },
+      {
+        "id": "tuni",
+        "x": 615,
+        "bottom": 625,
+        "scale": 0.6,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 340,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "upset",
+        "pose": "stand",
+        "look": "right",
+        "objectProp": "lock"
+      }
+    ],
+```
+- কেন: S31 এর সাথে প্রপ মেলাতে এবং ভ্যানিশিং ক্যারেক্টার সরাতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ৩
+- সময় / ফটো নং: S02
+- শট আইডি: S02
+- ফাইল: src/fullData.ts
+- জায়গা: S02 এর chars অ্যারে
+- সমস্যা: শিহাবের হাতে ব্যাগ এবং অপ্রয়োজনীয় বাচ্চা ক্যারেক্টার।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 340,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "surprised",
+        "pose": "stand",
+        "look": "center",
+        "objectProp": "bag"
+      },
+      {
+        "id": "sakib",
+        "x": 545,
+        "bottom": 620,
+        "scale": 0.62,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      },
+      {
+        "id": "tuni",
+        "x": 615,
+        "bottom": 625,
+        "scale": 0.6,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 340,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "surprised",
+        "pose": "stand",
+        "look": "center",
+        "objectProp": "lock"
+      }
+    ],
+```
+- কেন: কনটিনিউটি ঠিক করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ৪
+- সময় / ফটো নং: S03
+- শট আইডি: S03
+- ফাইল: src/fullData.ts
+- জায়গা: S03 এর chars অ্যারে
+- সমস্যা: শিহাবের হাতে ব্যাগ এবং অপ্রয়োজনীয় বাচ্চা ক্যারেক্টার।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 340,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "center",
+        "objectProp": "bag"
+      },
+      {
+        "id": "sakib",
+        "x": 545,
+        "bottom": 620,
+        "scale": 0.62,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      },
+      {
+        "id": "tuni",
+        "x": 615,
+        "bottom": 625,
+        "scale": 0.6,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 340,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "center",
+        "objectProp": "lock"
+      }
+    ],
+```
+- কেন: কনটিনিউটি ঠিক করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ৫
+- সময় / ফটো নং: S04
+- শট আইডি: S04
+- ফাইল: src/fullData.ts
+- জায়গা: S04 এর shihab22
+- সমস্যা: S05 এ হাটা শুরু হয় ২৬৫ থেকে, কিন্তু S04 এ সে ৩১০ এ দাঁড়িয়ে।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 310,
+        "bottom": 800,
+        "scale": 1.05,
+        "expr": "normal",
+        "pose": "stand",
+        "look": "center"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 265,
+        "bottom": 800,
+        "scale": 1.05,
+        "expr": "normal",
+        "pose": "stand",
+        "look": "center"
+      }
+    ],
+```
+- কেন: পজিশন জাম্প (Teleport) দূর করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ৬
+- সময় / ফটো নং: S05
+- শট আইডি: S05
+- ফাইল: src/fullData.ts
+- জায়গা: S05 এর shihab22
+- সমস্যা: হাটা শেষ হয় ৩৩৫ এ, কিন্তু x পজিশন ৩১০ দেওয়া।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 310,
+        "bottom": 800,
+        "scale": 1.05,
+        "expr": "upset",
+        "pose": "walk",
+        "walkFromX": 265,
+        "walkToX": 335,
+        "look": "right"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 335,
+        "bottom": 800,
+        "scale": 1.05,
+        "expr": "upset",
+        "pose": "walk",
+        "walkFromX": 265,
+        "walkToX": 335,
+        "look": "right"
+      }
+    ],
+```
+- কেন: ফ্রেমের শেষে ক্যারেক্টারকে তার হাটার গন্তব্যে রাখতে।
+- গুরুত্ব: মাঝারি
+
+## ফিক্স ৭
+- সময় / ফটো নং: S09
+- শট আইডি: S09
+- ফাইল: src/fullData.ts
+- জায়গা: S09 এর chars অ্যারে
+- সমস্যা: মা ও ছেলের দূরত্ব অনেক বেশি এবং হাতবদল হচ্ছে না, টাকা বাতাসে ভাসছে।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "dadi",
+        "x": 235,
+        "bottom": 790,
+        "scale": 0.96,
+        "expr": "normal",
+        "pose": "stand",
+        "look": "right"
+      },
+      {
+        "id": "johirul",
+        "x": 465,
+        "bottom": 795,
+        "scale": 1.02,
+        "expr": "happy",
+        "pose": "receive_object",
+        "look": "left",
+        "objectProp": "money"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "dadi",
+        "x": 340,
+        "bottom": 790,
+        "scale": 0.96,
+        "expr": "normal",
+        "pose": "give_object",
+        "look": "right",
+        "objectProp": "money"
+      },
+      {
+        "id": "johirul",
+        "x": 420,
+        "bottom": 795,
+        "scale": 1.02,
+        "expr": "happy",
+        "pose": "receive_object",
+        "look": "left"
+      }
+    ],
+```
+- কেন: দুজনকে কাছাকাছি এনে মায়ের হাত থেকে ছেলের হাতে পারফেক্ট হাতবদল দৃশ্য তৈরি করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ৮
+- সময় / ফটো নং: S10
+- শট আইডি: S10
+- ফাইল: src/fullData.ts
+- জায়গা: S10 এর chars অ্যারে
+- সমস্যা: হাতবদলের পর টাকা ছেলের হাতে ঠিকমতো বসেনি এবং পজিশন দূরে।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "dadi",
+        "x": 235,
+        "bottom": 790,
+        "scale": 0.96,
+        "expr": "normal",
+        "pose": "stand",
+        "look": "right"
+      },
+      {
+        "id": "johirul",
+        "x": 465,
+        "bottom": 795,
+        "scale": 1.02,
+        "expr": "normal",
+        "pose": "stand",
+        "look": "left",
+        "objectProp": "money"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "dadi",
+        "x": 340,
+        "bottom": 790,
+        "scale": 0.96,
+        "expr": "normal",
+        "pose": "stand",
+        "look": "right"
+      },
+      {
+        "id": "johirul",
+        "x": 420,
+        "bottom": 795,
+        "scale": 1.02,
+        "expr": "normal",
+        "pose": "stand",
+        "look": "left",
+        "objectProp": "money"
+      }
+    ],
+```
+- কেন: হাতবদল শেষে পজিশন ধরে রাখতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ৯
+- সময় / ফটো নং: S11
+- শট আইডি: S11
+- ফাইল: src/fullData.ts
+- জায়গা: S11 এর chars অ্যারে
+- সমস্যা: হাতবদলের পর টাকা ছেলের হাতে ঠিকমতো বসেনি এবং পজিশন দূরে।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "dadi",
+        "x": 235,
+        "bottom": 790,
+        "scale": 0.96,
+        "expr": "normal",
+        "pose": "stand",
+        "look": "right"
+      },
+      {
+        "id": "johirul",
+        "x": 465,
+        "bottom": 795,
+        "scale": 1.02,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "center",
+        "objectProp": "money"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "dadi",
+        "x": 340,
+        "bottom": 790,
+        "scale": 0.96,
+        "expr": "normal",
+        "pose": "stand",
+        "look": "right"
+      },
+      {
+        "id": "johirul",
+        "x": 420,
+        "bottom": 795,
+        "scale": 1.02,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "center",
+        "objectProp": "money"
+      }
+    ],
+```
+- কেন: হাতবদল শেষে পজিশন ধরে রাখতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ১০
+- সময় / ফটো নং: S30
+- শট আইডি: S30
+- ফাইল: src/fullData.ts
+- জায়গা: S30 এর shihab22
+- সমস্যা: হাঁটা শেষ হয় ৪৪০ এ কিন্তু x পজিশন ৩৬০, এবং হাতে ব্যাগের বদলে তালা হবে।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 360,
+        "bottom": 810,
+        "scale": 1.05,
+        "expr": "happy",
+        "pose": "walk",
+        "walkFromX": 230,
+        "walkToX": 440,
+        "look": "right",
+        "objectProp": "bag"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 440,
+        "bottom": 810,
+        "scale": 1.05,
+        "expr": "happy",
+        "pose": "walk",
+        "walkFromX": 230,
+        "walkToX": 440,
+        "look": "right",
+        "objectProp": "lock"
+      }
+    ],
+```
+- কেন: S31-এর সাথে প্রপস (তালা) মেলাতে এবং পজিশন জাম্প ফিক্স করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ১১
+- সময় / ফটো নং: S31
+- শট আইডি: S31
+- ফাইল: src/fullData.ts
+- জায়গা: S31 এর chars অ্যারে
+- সমস্যা: বাচ্চারা অকারণে দাঁড়িয়ে আছে যা পরে হঠাৎ গায়েব হয়।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 280,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "surprised",
+        "pose": "stand",
+        "look": "right",
+        "objectProp": "lock"
+      },
+      {
+        "id": "sakib",
+        "x": 545,
+        "bottom": 620,
+        "scale": 0.62,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      },
+      {
+        "id": "tuni",
+        "x": 615,
+        "bottom": 625,
+        "scale": 0.6,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 280,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "surprised",
+        "pose": "stand",
+        "look": "right",
+        "objectProp": "lock"
+      }
+    ],
+```
+- কেন: ভ্যানিশিং এরর ফিক্স করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ১২
+- সময় / ফটো নং: S32
+- শট আইডি: S32
+- ফাইল: src/fullData.ts
+- জায়গা: S32 এর chars অ্যারে
+- সমস্যা: বাচ্চারা অকারণে দাঁড়িয়ে আছে যা পরে হঠাৎ গায়েব হয়।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 280,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "surprised",
+        "pose": "stand",
+        "look": "right",
+        "objectProp": "lock"
+      },
+      {
+        "id": "sakib",
+        "x": 545,
+        "bottom": 620,
+        "scale": 0.62,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      },
+      {
+        "id": "tuni",
+        "x": 615,
+        "bottom": 625,
+        "scale": 0.6,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 280,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "surprised",
+        "pose": "stand",
+        "look": "right",
+        "objectProp": "lock"
+      }
+    ],
+```
+- কেন: ভ্যানিশিং এরর ফিক্স করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ১৩
+- সময় / ফটো নং: S33
+- শট আইডি: S33
+- ফাইল: src/fullData.ts
+- জায়গা: S33 এর chars অ্যারে
+- সমস্যা: বাচ্চারা অকারণে দাঁড়িয়ে আছে যা পরে হঠাৎ গায়েব হয়।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 280,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "upset",
+        "pose": "stand",
+        "look": "right",
+        "objectProp": "lock"
+      },
+      {
+        "id": "sakib",
+        "x": 545,
+        "bottom": 620,
+        "scale": 0.62,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      },
+      {
+        "id": "tuni",
+        "x": 615,
+        "bottom": 625,
+        "scale": 0.6,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 280,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "upset",
+        "pose": "stand",
+        "look": "right",
+        "objectProp": "lock"
+      }
+    ],
+```
+- কেন: ভ্যানিশিং এরর ফিক্স করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ১৪
+- সময় / ফটো নং: S34
+- শট আইডি: S34
+- ফাইল: src/fullData.ts
+- জায়গা: S34 এর chars অ্যারে
+- সমস্যা: বাচ্চারা অকারণে দাঁড়িয়ে আছে যা পরে হঠাৎ গায়েব হয়।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 280,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "upset",
+        "pose": "stand",
+        "look": "right",
+        "objectProp": "lock"
+      },
+      {
+        "id": "sakib",
+        "x": 545,
+        "bottom": 620,
+        "scale": 0.62,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "right"
+      },
+      {
+        "id": "tuni",
+        "x": 615,
+        "bottom": 625,
+        "scale": 0.6,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 280,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "upset",
+        "pose": "stand",
+        "look": "right",
+        "objectProp": "lock"
+      }
+    ],
+```
+- কেন: ভ্যানিশিং এরর ফিক্স করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ১৫
+- সময় / ফটো নং: S35
+- শট আইডি: S35
+- ফাইল: src/fullData.ts
+- জায়গা: S35 এর chars অ্যারে
+- সমস্যা: বাচ্চারা অকারণে দাঁড়িয়ে আছে যা পরে হঠাৎ গায়েব হয়।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 280,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "upset",
+        "pose": "stand",
+        "look": "left",
+        "objectProp": "lock"
+      },
+      {
+        "id": "sakib",
+        "x": 545,
+        "bottom": 620,
+        "scale": 0.62,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      },
+      {
+        "id": "tuni",
+        "x": 615,
+        "bottom": 625,
+        "scale": 0.6,
+        "expr": "happy",
+        "pose": "stand",
+        "look": "left"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 280,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "upset",
+        "pose": "stand",
+        "look": "left",
+        "objectProp": "lock"
+      }
+    ],
+```
+- কেন: ভ্যানিশিং এরর ফিক্স করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ১৬
+- সময় / ফটো নং: S36
+- শট আইডি: S36
+- ফাইল: src/fullData.ts
+- জায়গা: S36 এর bg
+- সমস্যা: ১৪ বছর আগের ফ্ল্যাশব্যাকে ভুল ব্যাকগ্রাউন্ড (চৌধুরী ভিলা)।
+- এখন যা আছে:
+```ts
+    "id": "S36",
+    "start": 102.29,
+    "end": 107.49,
+    "bg": "bg_stranger_house_banyan",
+    "timeJump": true,
+```
+- যা করতে হবে:
+```ts
+    "id": "S36",
+    "start": 102.29,
+    "end": 107.49,
+    "bg": "bg_village_house_jabbar",
+    "timeJump": true,
+```
+- কেন: ফ্ল্যাশব্যাকে আগের পুরনো বাড়ির পরিবেশ বোঝাতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ১৭
+- সময় / ফটো নং: S39
+- শট আইডি: S39
+- ফাইল: src/fullData.ts
+- জায়গা: S39 এর shihab22
+- সমস্যা: S38 এ শিহাব ৩১০ এ ছিল, কিন্তু S39 এ ২৬০ এ চলে গেছে।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 260,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "right"
+      },
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 310,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "right"
+      },
+```
+- কেন: পজিশন জাম্প ফিক্স করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ১৮
+- সময় / ফটো নং: S40
+- শট আইডি: S40
+- ফাইল: src/fullData.ts
+- জায়গা: S40 এর shihab22
+- সমস্যা: শিহাবের পজিশন জাম্প।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 260,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "right"
+      },
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 310,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "right"
+      },
+```
+- কেন: পজিশন জাম্প ফিক্স করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ১৯
+- সময় / ফটো নং: S41
+- শট আইডি: S41
+- ফাইল: src/fullData.ts
+- জায়গা: S41 এর shihab22 এবং bubble
+- সমস্যা: শিহাবের পজিশন জাম্প এবং বাবলের ভুল অ্যাংকর।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 260,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "right",
+        "talking": true
+      },
+      {
+        "id": "jalal",
+        "x": 495,
+        "bottom": 805,
+        "scale": 1.02,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "left"
+      }
+    ],
+    "bubble": {
+      "text": "চাচা, আমার মা কই?",
+      "speakerX": 260,
+      "speakerHeadTopY": 518,
+      "startOffsetFrames": 36
+    },
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 310,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "right",
+        "talking": true
+      },
+      {
+        "id": "jalal",
+        "x": 495,
+        "bottom": 805,
+        "scale": 1.02,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "left"
+      }
+    ],
+    "bubble": {
+      "text": "চাচা, আমার মা কই?",
+      "speakerX": 310,
+      "speakerHeadTopY": 518,
+      "startOffsetFrames": 36
+    },
+```
+- কেন: শিহাবকে ৩১০-এ রেখে বাবলটিও তার মাথার ওপর ঠিক করা।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ২০
+- সময় / ফটো নং: S42
+- শট আইডি: S42
+- ফাইল: src/fullData.ts
+- জায়গা: S42 এর shihab22
+- সমস্যা: শিহাবের পজিশন জাম্প।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 260,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "right"
+      },
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 310,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "right"
+      },
+```
+- কেন: পজিশন জাম্প ফিক্স করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ২১
+- সময় / ফটো নং: S43
+- শট আইডি: S43
+- ফাইল: src/fullData.ts
+- জায়গা: S43 এর shihab22
+- সমস্যা: শিহাবের পজিশন জাম্প।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 260,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "right"
+      },
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 310,
+        "bottom": 805,
+        "scale": 1.05,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "right"
+      },
+```
+- কেন: পজিশন জাম্প ফিক্স করতে।
+- গুরুত্ব: জরুরি
+
+## ফিক্স ২২
+- সময় / ফটো নং: S44
+- শট আইডি: S44
+- ফাইল: src/fullData.ts
+- জায়গা: S44 এর chars অ্যারে
+- সমস্যা: হাঁটা শেষ হওয়ার পজিশনের (walkToX) সাথে ক্যারেক্টারের মূল x পজিশন মিলছে না।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "jalal",
+        "x": 465,
+        "bottom": 805,
+        "scale": 1.0,
+        "expr": "upset",
+        "pose": "walk",
+        "walkFromX": 320,
+        "walkToX": 480,
+        "look": "right"
+      },
+      {
+        "id": "shihab22",
+        "x": 285,
+        "bottom": 805,
+        "scale": 1.02,
+        "expr": "sad",
+        "pose": "walk",
+        "walkFromX": 140,
+        "walkToX": 300,
+        "look": "right"
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "jalal",
+        "x": 480,
+        "bottom": 805,
+        "scale": 1.0,
+        "expr": "upset",
+        "pose": "walk",
+        "walkFromX": 320,
+        "walkToX": 480,
+        "look": "right"
+      },
+      {
+        "id": "shihab22",
+        "x": 300,
+        "bottom": 805,
+        "scale": 1.02,
+        "expr": "sad",
+        "pose": "walk",
+        "walkFromX": 140,
+        "walkToX": 300,
+        "look": "right"
+      }
+    ],
+```
+- কেন: হাঁটা শেষে ক্যারেক্টারকে নির্দিষ্ট গন্তব্যে লক করে রাখতে।
+- গুরুত্ব: মাঝারি
+
+## ফিক্স ২৩
+- সময় / ফটো নং: S47
+- শট আইডি: S47
+- ফাইল: src/fullData.ts
+- জায়গা: S47 এর shihab22
+- সমস্যা: walkToX ২২৫ কিন্তু x পজিশন ২০৫ দেওয়া।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 205,
+        "bottom": 785,
+        "scale": 1.02,
+        "expr": "surprised",
+        "pose": "walk",
+        "walkFromX": 120,
+        "walkToX": 225,
+        "look": "right"
+      },
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 225,
+        "bottom": 785,
+        "scale": 1.02,
+        "expr": "surprised",
+        "pose": "walk",
+        "walkFromX": 120,
+        "walkToX": 225,
+        "look": "right"
+      },
+```
+- কেন: পজিশন জাম্প ফিক্স করতে।
+- গুরুত্ব: মাঝারি
+
+## ফিক্স ২৪
+- সময় / ফটো নং: S50
+- শট আইডি: S50
+- ফাইল: src/fullData.ts
+- জায়গা: S50 এর chars অ্যারে
+- সমস্যা: মা মাটিতে বসা ছিল, কিন্তু wipe_eyes পোজ দেওয়ায় সে হুট করে দাঁড়িয়ে পড়ে, যা একটি মারাত্মক জাম্প।
+- এখন যা আছে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 225,
+        "bottom": 785,
+        "scale": 1.02,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "right",
+        "tears": true
+      },
+      {
+        "id": "dadi",
+        "x": 475,
+        "bottom": 775,
+        "scale": 0.98,
+        "expr": "sad",
+        "pose": "wipe_eyes",
+        "look": "left",
+        "tears": true
+      }
+    ],
+```
+- যা করতে হবে:
+```ts
+    "chars": [
+      {
+        "id": "shihab22",
+        "x": 225,
+        "bottom": 785,
+        "scale": 1.02,
+        "expr": "sad",
+        "pose": "stand",
+        "look": "right",
+        "tears": true
+      },
+      {
+        "id": "dadi",
+        "x": 475,
+        "bottom": 775,
+        "scale": 0.98,
+        "expr": "sad",
+        "pose": "sit_floor",
+        "look": "left",
+        "tears": true
+      }
+    ],
+```
+- কেন: মাকে মাটিতে বসিয়ে রেখেই কান্নার দৃশ্য কনটিনিউ করতে।
+- গুরুত্ব: জরুরি
