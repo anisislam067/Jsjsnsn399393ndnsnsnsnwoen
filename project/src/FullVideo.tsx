@@ -1,149 +1,110 @@
 import React from 'react';
-import {
-  AbsoluteFill,
-  Audio,
-  Sequence,
-  interpolate,
-  staticFile,
-  useCurrentFrame,
-} from 'remotion';
-import { SceneBackground } from './Backgrounds';
-import { LibraryCharacter } from './Characters';
-import { EndCtaCard, InfoPopup, SpeechBubble, Watermark } from './Overlays';
-import { SHOTS_FULL, TOTAL_FRAMES, type FullShot } from './fullData';
+import { AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
+import { BackgroundScene } from './Backgrounds';
+import { CharacterActor } from './Characters';
+import { EndCardBadge, IntroCard, PopupCard, SpeechBubble, Watermark } from './Overlays';
+import { FPS, SHOTS_FULL, TOTAL_FRAMES } from './fullData';
 
-function clampFocus(val: number, halfSpan: number, zoom: number): number {
-  const maxOffset = halfSpan - halfSpan / zoom;
-  const minVal = halfSpan - maxOffset;
-  const maxVal = halfSpan + maxOffset;
-  return Math.min(maxVal, Math.max(minVal, val));
+const fontStyle = `
+@font-face {
+  font-family: 'Li Kaium Simanto Unicode';
+  src: url('${staticFile('Li Kaium Simanto Unicode.ttf')}') format('truetype');
+  font-weight: 400 700;
+  font-style: normal;
 }
+`;
 
 export const FullVideo: React.FC = () => {
   const frame = useCurrentFrame();
+  const { durationInFrames } = useVideoConfig();
+  const sec = frame / FPS;
 
-  // Locate active shot
-  let shotIndex = SHOTS_FULL.findIndex(
-    (s) => frame >= s.startFrame && frame < s.endFrame
+  const shotIdx = Math.max(
+    0,
+    SHOTS_FULL.findIndex((sh, idx) => sec >= sh.startSec && (sec < sh.endSec || idx === SHOTS_FULL.length - 1))
   );
-  if (shotIndex === -1) {
-    shotIndex = SHOTS_FULL.length - 1;
-  }
-  const shot: FullShot = SHOTS_FULL[shotIndex];
-  const prevShot: FullShot | null = shotIndex > 0 ? SHOTS_FULL[shotIndex - 1] : null;
-  const localFrame = Math.max(0, frame - shot.startFrame);
-  const progress = Math.min(1, localFrame / Math.max(1, shot.durationFrames));
+  const shot = SHOTS_FULL[shotIdx];
+  const prevShot = shotIdx > 0 ? SHOTS_FULL[shotIdx - 1] : null;
 
-  // Smooth continuous Pan + Zoom (1.00x - 1.25x)
-  const zoom = interpolate(progress, [0, 1], [shot.fromZoom, shot.toZoom], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
-  const rawFocusX = interpolate(progress, [0, 1], [shot.fromFocusX, shot.toFocusX], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
-  const rawFocusY = interpolate(progress, [0, 1], [shot.fromFocusY, shot.toFocusY], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
-  const focusX = clampFocus(rawFocusX, 360, zoom);
-  const focusY = clampFocus(rawFocusY, 450, zoom);
+  const shotStartFrame = Math.round(shot.startSec * FPS);
+  const shotEndFrame = Math.round(shot.endSec * FPS);
+  const shotDurFrames = Math.max(1, shotEndFrame - shotStartFrame);
+  const shotFrame = Math.max(0, frame - shotStartFrame);
+  const shotProgress = Math.min(1, shotFrame / shotDurFrames);
 
-  // 8-frame dark-sepia dissolve ONLY on location change or timeJump
-  const isDissolve = Boolean(
-    prevShot && (shot.bg !== prevShot.bg || shot.timeJump) && localFrame < 8
-  );
-  const dissolveOpacity = isDissolve
-    ? interpolate(localFrame, [0, 8], [0.82, 0], { extrapolateRight: 'clamp' })
-    : 0;
+  // Smooth cubic ease for panoramic camera pan + zoom (1.00x - 1.25x)
+  const ease = shotProgress < 0.5
+    ? 2 * shotProgress * shotProgress
+    : 1 - Math.pow(-2 * shotProgress + 2, 2) / 2;
+
+  const zoom = shot.fromZoom + (shot.toZoom - shot.fromZoom) * ease;
+  const fx = shot.fromFocusX + (shot.toFocusX - shot.fromFocusX) * ease;
+  const fy = shot.fromFocusY + (shot.toFocusY - shot.fromFocusY) * ease;
+
+  // Safe focus clamp so edges never expose black
+  const minX = 360 / zoom;
+  const maxX = 720 - minX;
+  const minY = 450 / zoom;
+  const maxY = 900 - minY;
+  const clampedX = zoom <= 1.001 ? 360 : Math.max(minX, Math.min(maxX, fx));
+  const clampedY = zoom <= 1.001 ? 450 : Math.max(minY, Math.min(maxY, fy));
+
+  // 8-frame dark-sepia dissolve ONLY on bg change or timeJump
+  const isDissolve = Boolean(prevShot && (shot.bg !== prevShot.bg || shot.timeJump) && shotFrame < 8);
+  const dissolveOpacity = isDissolve ? 1 - shotFrame / 8 : 0;
 
   return (
-    <AbsoluteFill style={{ backgroundColor: '#1f160f' }}>
-      {/* Mandatory Font Declaration: Li Kaium Simanto Unicode */}
-      <style>{`
-        @font-face {
-          font-family: 'Li Kaium Simanto Unicode';
-          src: url('${staticFile('Li Kaium Simanto Unicode.ttf')}') format('truetype');
-          font-weight: 400 800;
-          font-style: normal;
-        }
-      `}</style>
+    <AbsoluteFill style={{ backgroundColor: '#1C130C' }}>
+      <style>{fontStyle}</style>
 
-      {/* Mandatory Audio Mix: Main Voiceover 150% (1.5), BGM 5% (0.05) */}
-      <Audio src={staticFile('voice.mp3')} volume={1.5} />
-      <Audio src={staticFile('bgm.mp3')} volume={0.05} loop />
+      {/* Main Voiceover at 150% starting after 1.50s Intro Card */}
+      <Sequence from={45}>
+        <Audio src={staticFile('voice.mp3')} volume={1.5} />
+      </Sequence>
 
-      {/* Subtle Contextual SFX (0.06 - 0.22) */}
-      {SHOTS_FULL.map((s) =>
-        (s.sfx || []).map((cue, idx) => (
-          <Sequence
-            key={`${s.id}_sfx_${idx}`}
-            from={s.startFrame + cue.delayFrames}
-            durationInFrames={Math.max(15, s.durationFrames - cue.delayFrames)}
-          >
-            <Audio src={staticFile(cue.file)} volume={cue.volume} />
+      {/* Background Music at 5% */}
+      <Audio src={staticFile('bgm.wav')} volume={0.05} loop />
+
+      {/* Soft Contextual SFX */}
+      {SHOTS_FULL.map((sh) =>
+        sh.sfx ? (
+          <Sequence key={`sfx-${sh.id}`} from={Math.round(sh.startSec * FPS)}>
+            <Audio src={staticFile(`sfx/${sh.sfx.file}`)} volume={sh.sfx.vol} />
           </Sequence>
-        ))
+        ) : null
       )}
 
-      {/* Master 720x900 Vector Canvas scaled cleanly to 1080x1350 */}
-      <svg
-        viewBox="0 0 720 900"
-        width={1080}
-        height={1350}
-        style={{ width: '100%', height: '100%', display: 'block' }}
-      >
-        {shot.isCta ? (
-          <EndCtaCard localFrame={localFrame} />
-        ) : (
-          <g
-            transform={`translate(360, 450) scale(${zoom.toFixed(4)}) translate(${(-focusX).toFixed(2)}, ${(-focusY).toFixed(2)})`}
-          >
-            <SceneBackground
-              bg={shot.bg}
-              frame={frame}
-              activeSpeakerSide={shot.activeSpeakerSide}
-              droppedLock={shot.droppedLock}
-              journeyMode={shot.journeyMode}
-            />
-            {shot.chars.map((c, idx) => (
-              <LibraryCharacter
-                key={`${shot.id}_${c.id}_${idx}`}
-                char={c}
-                index={idx}
-                localFrame={localFrame}
-                shotDuration={shot.durationFrames}
-                globalFrame={frame}
-              />
-            ))}
-          </g>
+      {/* 720x900 SVG Stage scaled cleanly to 1080x1350 */}
+      <svg viewBox="0 0 720 900" width="1080" height="1350" style={{ width: '100%', height: '100%' }}>
+        <g transform={`translate(360, 450) scale(${zoom.toFixed(4)}) translate(${-clampedX.toFixed(2)}, ${-clampedY.toFixed(2)})`}>
+          <BackgroundScene bg={shot.bg} frame={frame} />
+          {shot.chars.map((ch, i) => (
+            <CharacterActor key={`${shot.id}-${ch.id}-${i}`} char={ch} frame={frame} shotProgress={shotProgress} />
+          ))}
+        </g>
+
+        {/* Intro Card (0.00s - 1.50s) */}
+        {shot.id === 'S00' && <IntroCard frame={shotFrame} />}
+
+        {/* Head-Anchored Dialogue Bubble */}
+        {shot.bubble && <SpeechBubble bubble={shot.bubble} shotFrame={shotFrame} />}
+
+        {/* Solid Opaque Word-Triggered Popup Card */}
+        {shot.popup && <PopupCard popup={shot.popup} shotFrame={shotFrame} />}
+
+        {/* End Card */}
+        {shot.endCard && <EndCardBadge opacity={Math.min(1, shotProgress * 2.2)} />}
+
+        {/* 8-frame Dark-Sepia Dissolve Overlay */}
+        {dissolveOpacity > 0.01 && (
+          <rect x="0" y="0" width="720" height="900" fill="#1C120B" opacity={dissolveOpacity * 0.85} />
         )}
 
-        {/* Word-Triggered Solid Popups & Speaker-Anchored Speech Bubbles (NEVER bottom subtitles) */}
-        {!shot.isCta && shot.popup && (
-          <InfoPopup popup={shot.popup} localFrame={localFrame} />
-        )}
-        {!shot.isCta && shot.bubble && (
-          <SpeechBubble bubble={shot.bubble} localFrame={localFrame} />
-        )}
+        {/* Warm Sepia Subtle Vignette */}
+        <rect x="0" y="0" width="720" height="900" fill="none" stroke="#2B180D" strokeWidth="18" opacity="0.22" />
 
-        {/* Soft Sepia Vignette */}
-        <defs>
-          <radialGradient id="sepiaVignette" cx="50%" cy="50%" r="72%">
-            <stop offset="68%" stopColor="#261910" stopOpacity="0" />
-            <stop offset="100%" stopColor="#261910" stopOpacity="0.28" />
-          </radialGradient>
-        </defs>
-        <rect width={720} height={900} fill="url(#sepiaVignette)" pointerEvents="none" />
-
-        {/* 8-frame Dark-Sepia Dissolve Overlay on Location/Time Jump */}
-        {dissolveOpacity > 0 && (
-          <rect width={720} height={900} fill="#1f150e" opacity={dissolveOpacity} pointerEvents="none" />
-        )}
-
-        {/* Mandatory Global Dual PNG Image Watermarks */}
-        <Watermark frame={frame} totalFrames={TOTAL_FRAMES} />
+        {/* Dual PNG Image Watermarks (Global, Frame 0 to End) */}
+        <Watermark frame={frame} totalFrames={durationInFrames || TOTAL_FRAMES} />
       </svg>
     </AbsoluteFill>
   );
