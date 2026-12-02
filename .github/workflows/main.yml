@@ -15,6 +15,9 @@ name: Render Remotion Video (Repo + ZIP)
 #   stills = প্রতি শটের ছবি (WebP ZIP) — ZIP পুশ করলেও এটাই চলে
 #   video  = ফুল ভিডিও রেন্ডার (1080×1350, video.mp4)
 #   draft  = ড্রাফ্ট ভিডিও রেন্ডার (648×810, দ্রুত প্রিভিউ, video-draft.mp4)
+#   stills রান করলে আরেকটা ZIP আসবে — কনট্যাক্ট শিট (সর্বোচ্চ ১০টা ছবি,
+#   ৩ কলাম × ২ সারি, ক্রিম ব্যাকগ্রাউন্ড, স্টিল চেক করার জন্য)
+#   আর একটা PDF আসবে — স্টিল চেকের PDF (প্রতি পেজে ২টা স্টিল, ল্যান্ডস্কেপ)।
 # ============================================================
 
 on:
@@ -286,6 +289,192 @@ jobs:
           EOF
 
       # ==========================================
+      # ==========================================
+      # ধাপ ২.৫: কনট্যাক্ট শিট বানানো — স্টিল চেক করার জন্য
+      # — সব স্টিল মিলিয়ে সর্বোচ্চ ১০টা ছবি (৫০টা থাকলে ১০ ভাগে ৫টা করে,
+      #   ৫৪টা থাকলে ৫-৬টা করে); প্রতিটা শিটে ৩ কলাম × ২ সারি, ক্রিম
+      #   ব্যাকগ্রাউন্ড, উপরে প্রজেক্টের নাম + রেঞ্জ (s01 – s06), প্রতিটা
+      #   স্টিলের নিচে সাদা স্ট্রিপে শট নম্বর; স্টিল ফুল রেজোলিউশন।
+      # ==========================================
+      - name: Step 2.5 - Build Contact Sheets (check stills)
+        if: ${{ (github.event.inputs.mode || 'stills') == 'stills' }}
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        env:
+          SHEET_TITLE: ${{ steps.find_project.outputs.zip_base }}
+        run: |
+          pip install -q pillow
+          FONT=$(ls public/fonts/*.ttf 2>/dev/null | head -n 1)
+          STILLS_DIR=out/stills OUT_DIR=out/contact-sheets FONT_PATH="$FONT" python3 - << 'EOF'
+          # কনট্যাক্ট শিট বানানো — বসের নিয়ম:
+          # সব স্টিল মিলিয়ে সর্বোচ্চ ১০টা ছবি (৫০টা থাকলে ১০ ভাগে ৫টা করে, ৫৪টা থাকলে ৫-৬টা করে)।
+          # প্রতিটা শিটে ৩ কলাম × ২ সারি, ক্রিম ব্যাকগ্রাউন্ড, উপরে গল্পের নাম + রেঞ্জ (s01 – s06),
+          # প্রতিটা স্টিলের নিচে সাদা স্ট্রিপে শট নম্বর (s01...), পাতলা গাঢ় বর্ডার, স্টিল ফুল রেজোলিউশন।
+          import glob, os, re
+          from PIL import Image, ImageDraw, ImageFont
+          
+          STILLS_DIR = os.environ.get('STILLS_DIR', 'out/stills')
+          OUT_DIR = os.environ.get('OUT_DIR', 'out/contact-sheets')
+          TITLE = os.environ.get('SHEET_TITLE', 'project').replace('_', ' ').strip() or 'project'
+          FONT_PATH = os.environ.get('FONT_PATH', '')
+          os.makedirs(OUT_DIR, exist_ok=True)
+          
+          def shot_key(name):
+              base = os.path.splitext(os.path.basename(name))[0]
+              m = re.match(r'^[Ss](\d+)$', base)
+              if m:
+                  return (0, int(m.group(1)))
+              return (1, base.lower())  # CTA-র মতো নাম শেষে
+          
+          files = sorted(glob.glob(os.path.join(STILLS_DIR, '*.webp')), key=shot_key)
+          if not files:
+              print('কোনো স্টিল পাওয়া যায়নি — শিট বানানো হচ্ছে না।')
+              raise SystemExit(0)
+          
+          n = len(files)
+          if n <= 50:
+              groups = [files[i:i+5] for i in range(0, n, 5)]
+          else:
+              base, rem = divmod(n, 10)
+              groups, idx = [], 0
+              for g in range(10):
+                  size = base + (1 if g < rem else 0)
+                  groups.append(files[idx:idx+size]); idx += size
+          
+          w0, h0 = Image.open(files[0]).size  # স্টিলের আসল সাইজ (এই প্রজেক্টে 1080x1350)
+          COLS, ROWS = 3, 2
+          MARGIN, GAP = max(16, w0//45), max(14, w0//54)
+          TITLE_H = max(160, h0//5)
+          LABEL_H = max(80, h0//12)
+          CREAM, WHITE, BROWN = (246, 240, 225), (255, 255, 255), (58, 42, 26)
+          f_title = ImageFont.truetype(FONT_PATH, max(56, w0//11)) if FONT_PATH else ImageFont.load_default()
+          f_range = ImageFont.truetype(FONT_PATH, max(44, w0//15)) if FONT_PATH else ImageFont.load_default()
+          f_label = ImageFont.truetype(FONT_PATH, max(44, w0//16)) if FONT_PATH else ImageFont.load_default()
+          
+          sheet_w = COLS*w0 + (COLS+1)*GAP
+          sheet_h = TITLE_H + ROWS*(h0+LABEL_H) + (ROWS+1)*GAP
+          
+          for gi, group in enumerate(groups, 1):
+              ids = [os.path.splitext(os.path.basename(f))[0] for f in group]
+              rng = f"{ids[0].lower()} – {ids[-1].lower()}"
+              sheet = Image.new('RGB', (sheet_w, sheet_h), CREAM)
+              d = ImageDraw.Draw(sheet)
+              tw = d.textlength(TITLE, font=f_title)
+              d.text(((sheet_w-tw)/2, TITLE_H//6), TITLE, font=f_title, fill=BROWN)
+              rw = d.textlength(rng, font=f_range)
+              d.text(((sheet_w-rw)/2, TITLE_H//6 + max(70, w0//11)), rng, font=f_range, fill=BROWN)
+              for i, f in enumerate(group):
+                  im = Image.open(f).convert('RGB')
+                  col, row = i % COLS, i // COLS
+                  x = GAP + col*(w0+GAP)
+                  y = TITLE_H + GAP + row*(h0+LABEL_H+GAP)
+                  sheet.paste(im, (x, y))
+                  d.rectangle([x, y, x+w0-1, y+h0+LABEL_H-1], outline=BROWN, width=3)
+                  d.rectangle([x+3, y+h0+3, x+w0-4, y+h0+LABEL_H-4], fill=WHITE)
+                  lab = ids[i].lower()
+                  lw = d.textlength(lab, font=f_label)
+                  d.text((x + (w0-lw)/2, y + h0 + LABEL_H//5), lab, font=f_label, fill=BROWN)
+              out = os.path.join(OUT_DIR, f"contact-sheet-{gi:02d}-{ids[0].lower()}-{ids[-1].lower()}.jpg")
+              sheet.save(out, 'JPEG', quality=95)
+              print(f"শিট {gi}/{len(groups)}: {ids[0]}–{ids[-1]} -> {os.path.basename(out)} ({sheet.size[0]}x{sheet.size[1]})")
+          print(f"মোট {len(groups)}টা শিট বানানো হয়েছে।")
+          EOF
+
+      # ==========================================
+      # ধাপ ২.৬: স্টিল চেকের PDF বানানো — প্রতি পেজে ২টা স্টিল
+      # — A4 ল্যান্ডস্কেপ, পাশাপাশি ২টা করে; উপরে কোনো লেখা নেই, শুধু
+      #   প্রতিটা স্টিলের নিচে শর্ট আইডি (s01...); স্টিল ফুল রেজোলিউশনে
+      #   এমবেড করা, তাই জুম করলেও ফাটবে না। রিলিজ থেকে PDF ডাউনলোড
+      #   করলেই চেক করা যাবে।
+      # ==========================================
+      - name: Step 2.6 - Build Stills Check PDF (2 per page)
+        if: ${{ (github.event.inputs.mode || 'stills') == 'stills' }}
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        env:
+          ZIP_BASE: ${{ steps.find_project.outputs.zip_base }}
+        run: |
+          pip install -q pillow reportlab
+          FONT=$(ls public/fonts/*.ttf 2>/dev/null | head -n 1)
+          STILLS_DIR=out/stills OUT_PDF="out/${ZIP_BASE:-project}-stills-check-run-${GITHUB_RUN_NUMBER}.pdf" FONT_PATH="$FONT" python3 - << 'EOF'
+          # স্টিল চেকের PDF — বসের নিয়ম:
+          # প্রতি পেজে ২টা স্টিল (A4 ল্যান্ডস্কেপ, পাশাপাশি), উপরে কোনো লেখা নেই,
+          # শুধু প্রতিটা স্টিলের নিচে সাদা স্ট্রিপে শর্ট আইডি (s01...); স্টিল ফুল রেজোলিউশনে
+          # এমবেড করা, তাই জুম করলেও ফাটবে না।
+          import glob, os, re
+          from PIL import Image, ImageDraw, ImageFont
+          from reportlab.lib.pagesizes import landscape, A4
+          from reportlab.lib.colors import HexColor
+          from reportlab.pdfgen import canvas
+          from reportlab.lib.utils import ImageReader
+          
+          STILLS_DIR = os.environ.get('STILLS_DIR', 'out/stills')
+          OUT_PDF = os.environ.get('OUT_PDF', 'out/stills-check.pdf')
+          FONT_PATH = os.environ.get('FONT_PATH', '')
+          TMP = os.environ.get('TMP_DIR', '/tmp/pdf-build')
+          os.makedirs(TMP, exist_ok=True)
+          
+          def shot_key(name):
+              base = os.path.splitext(os.path.basename(name))[0]
+              m = re.match(r'^[Ss](\d+)$', base)
+              return (0, int(m.group(1))) if m else (1, base.lower())
+          
+          files = sorted(glob.glob(os.path.join(STILLS_DIR, '*.webp')), key=shot_key)
+          if not files:
+              print('কোনো স্টিল পাওয়া যায়নি — PDF বানানো হচ্ছে না।')
+              raise SystemExit(0)
+          
+          jpgs = []
+          for f in files:
+              base = os.path.splitext(os.path.basename(f))[0]
+              out = os.path.join(TMP, base + '.jpg')
+              Image.open(f).convert('RGB').save(out, 'JPEG', quality=95)
+              jpgs.append((base, out))
+          
+          def text_png(text, px, path):
+              font = ImageFont.truetype(FONT_PATH, px) if FONT_PATH else ImageFont.load_default()
+              tmp = Image.new('RGBA', (10, 10), (0, 0, 0, 0))
+              d = ImageDraw.Draw(tmp)
+              bbox = d.textbbox((0, 0), text, font=font)
+              w, h = bbox[2]-bbox[0]+8, bbox[3]-bbox[1]+8
+              im = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+              d = ImageDraw.Draw(im)
+              d.text((4-bbox[0], 4-bbox[1]), text, font=font, fill=(58, 42, 26, 255))
+              im.save(path)
+              return w, h
+          
+          PW, PH = landscape(A4)
+          CREAM, WHITE, BROWN = HexColor('#f6f0e1'), HexColor('#ffffff'), HexColor('#3a2a1a')
+          MARGIN, GAP, LABEL_H = 28, 16, 24
+          
+          c = canvas.Canvas(OUT_PDF, pagesize=landscape(A4))
+          pages = [jpgs[i:i+2] for i in range(0, len(jpgs), 2)]
+          for pi, page in enumerate(pages, 1):
+              c.setFillColor(CREAM)
+              c.rect(0, 0, PW, PH, stroke=0, fill=1)
+              avail_h = PH - 2*MARGIN
+              cell_h = avail_h - LABEL_H
+              cell_w = min(cell_h * 1080 / 1350, (PW - 2*MARGIN - GAP) / 2)
+              cell_h = cell_w * 1350 / 1080
+              grid_x0 = (PW - (2*cell_w + GAP)) / 2
+              top = (PH + cell_h + LABEL_H) / 2
+              for i, (base, jpg) in enumerate(page):
+                  x = grid_x0 + i * (cell_w + GAP)
+                  y_top = top
+                  y = y_top - cell_h
+                  c.drawImage(ImageReader(jpg), x, y, width=cell_w, height=cell_h, preserveAspectRatio=True, mask='auto')
+                  c.setStrokeColor(BROWN); c.setLineWidth(1)
+                  c.rect(x, y - LABEL_H, cell_w, cell_h + LABEL_H, stroke=1, fill=0)
+                  c.setFillColor(WHITE)
+                  c.rect(x+1, y - LABEL_H + 1, cell_w - 2, LABEL_H - 2, stroke=0, fill=1)
+                  lp = os.path.join(TMP, f'lab-{pi}-{i}.png')
+                  lw, lh = text_png(base.lower(), 36, lp)
+                  lab_w = 44
+                  lab_h = lab_w * lh / lw
+                  c.drawImage(ImageReader(lp), x + (cell_w-lab_w)/2, y - LABEL_H + (LABEL_H-lab_h)/2, width=lab_w, height=lab_h, mask='auto')
+              c.showPage()
+          c.save()
+          print(f"{len(pages)} পাতার PDF বানানো হয়েছে: {OUT_PDF}")
+          EOF
+
       # ধাপ ৩: ফুল ভিডিও রেন্ডার (video অপশন)
       # ==========================================
       - name: Step 3 - Render Video (Full)
@@ -335,6 +524,28 @@ jobs:
           ls -la "$ZIP_NAME"
 
       # ==========================================
+      # ==========================================
+      # ধাপ ৪.২: কনট্যাক্ট শিটগুলো এক ZIP-এ (স্টিল চেক করার জন্য)
+      # ==========================================
+      - name: Step 4.2 - Package Contact Sheets into ZIP
+        if: always()
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        env:
+          ZIP_BASE: ${{ steps.find_project.outputs.zip_base }}
+        run: |
+          if [ ! -d out/contact-sheets ] || ! ls out/contact-sheets/*.jpg >/dev/null 2>&1; then
+            echo "কোনো কনট্যাক্ট শিট নেই — ZIP বানানো হচ্ছে না।"
+            exit 0
+          fi
+          ZIP_BASE="${ZIP_BASE:-project}"
+          ZIP_NAME="${ZIP_BASE}-contact-sheets-run-${GITHUB_RUN_NUMBER}.zip"
+          cd out/contact-sheets
+          zip -q "$ZIP_NAME" *.jpg
+          mv "$ZIP_NAME" ..
+          cd ..
+          echo "✅ $ZIP_NAME তৈরি হয়েছে।"
+          ls -la "$ZIP_NAME"
+
       # ধাপ ৪.৫: ৫টি মূল ফাইল (Backgrounds / fullData / Characters / Overlays / FullVideo) এক ZIP-এ
       # — স্টিলের ZIP-এর পাশাপাশি রিলিজে আপলোড হবে, আলাদা করে ডাউনলোড করা যাবে
       # ==========================================
@@ -376,11 +587,15 @@ jobs:
           body: |
             সোর্স ZIP থেকে স্টিল / ভিডিও রেন্ডার করা হয়েছে।
             ৫টি মূল ফাইল (Backgrounds / fullData / Characters / Overlays / FullVideo) আলাদা ZIP-এ আছে।
+            কনট্যাক্ট শিট (সর্বোচ্চ ১০টা ছবি, ৩×২ গ্রিড — স্টিল চেক করার জন্য) আলাদা ZIP-এ আছে।
+            স্টিল চেকের PDF (প্রতি পেজে ২টা স্টিল, ল্যান্ডস্কেপ — জুম করলেও ফাটবে না) আলাদাভাবে আপলোড হয়েছে।
             project/ ফোল্ডারে গিটহাবেই এডিট করা যাবে (github.dev) — এডিট শেষে Actions থেকে Run workflow চাপতে হবে।
             Mode: ${{ github.event.inputs.mode || 'stills' }} (stills = ছবি, video = ফুল ভিডিও, draft = ড্রাফ্ট ভিডিও)
             Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           fail_on_unmatched_files: false
           files: |
             ${{ steps.find_project.outputs.project_dir }}/out/*.mp4
+            ${{ steps.find_project.outputs.project_dir }}/out/*.pdf
             ${{ steps.find_project.outputs.project_dir }}/out/*-stills-run-*.zip
+            ${{ steps.find_project.outputs.project_dir }}/out/*-contact-sheets-run-*.zip
             ${{ steps.find_project.outputs.project_dir }}/out/*-key-files-run-*.zip
