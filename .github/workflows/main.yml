@@ -1,0 +1,386 @@
+name: Render Remotion Video (Repo + ZIP)
+
+# ============================================================
+# দুইভাবে চলে — বস যেভাবে দেবেন, সেভাবেই চলবে:
+#  ১) ZIP আপলোড (আগের মতো): ZIP পুশ করলে আনজিপ করে project/
+#     ফোল্ডারে বসাবে, রিপোতেই কমিট করে দেবে ([skip ci] দিয়ে, যাতে
+#     আবার রান না হয়), তারপর রেন্ডার করবে।
+#  ২) গিটহাবে এডিট (ম্যানুয়াল): project/-এর যত ফাইল খুশি
+#     github.dev / পেন্সিল দিয়ে এডিট করে কমিট করুন — এডিটে
+#     ওয়ার্কফ্লো নিজে চলবে না (নইলে প্রথম ফাইল এডিট করলেই
+#     অর্ধেক-এডিট করা প্রজেক্ট রেন্ডার হয়ে যেত)। এডিট শেষ হলে
+#     Actions ট্যাবে গিয়ে Run workflow চাপলেই চলবে।
+#
+# Run workflow চাপলে ড্রপডাউনে ৩টা অপশন আসবে:
+#   stills = প্রতি শটের ছবি (WebP ZIP) — ZIP পুশ করলেও এটাই চলে
+#   video  = ফুল ভিডিও রেন্ডার (1080×1350, video.mp4)
+#   draft  = ড্রাফ্ট ভিডিও রেন্ডার (648×810, দ্রুত প্রিভিউ, video-draft.mp4)
+# ============================================================
+
+on:
+  push:
+    paths:
+      - '**.zip'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'কী চালাতে চান? stills = ছবি (WebP ZIP), video = ফুল ভিডিও রেন্ডার, draft = দ্রুত ড্রাফ্ট ভিডিও'
+        required: true
+        default: 'stills'
+        type: choice
+        options:
+          - stills
+          - video
+          - draft
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # ==========================================
+      # ধাপ ১: প্রজেক্ট খোঁজা — নতুন ZIP নাকি রিপোর project/ ফোল্ডার
+      # ==========================================
+      - name: Step 1 - Find project (new ZIP or repo folder)
+        id: find_project
+        run: |
+          # ১. পুশ করা কমিটগুলোতে নতুন .zip এসেছে কি না
+          #    (শুধু এই পুশের কমিট দেখা — পুরোনো ZIP কমিট গুনলে গিটহাবের এডিট মুছে যেত!)
+          BEFORE="${{ github.event.before }}"
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            ZIP_FILE=$(git diff --name-only --diff-filter=AM "$BEFORE" HEAD -- '*.zip' | head -n 1)
+          else
+            ZIP_FILE=$(git show --name-only --pretty=format: --diff-filter=AM HEAD -- '*.zip' | head -n 1)
+          fi
+
+          if [ -n "$ZIP_FILE" ] && [ -f "$ZIP_FILE" ]; then
+            echo "✅ নতুন ZIP পাওয়া গেছে: $ZIP_FILE"
+            NEW_ZIP="true"
+          elif [ -f project/package.json ]; then
+            # ZIP নয় — গিটহাবে এডিট করা ফাইল দিয়েই চলবে (এডিট মুছবে না)
+            echo "✅ রিপোর project/ ফোল্ডার ব্যবহার হচ্ছে (গিটহাবে এডিট করা ফাইল)"
+            echo "project_dir=project" >> $GITHUB_OUTPUT
+            echo "zip_base=project" >> $GITHUB_OUTPUT
+            echo "new_zip=false" >> $GITHUB_OUTPUT
+            exit 0
+          else
+            # প্রথমবার নতুন ওয়ার্কফ্লো চালানো — রিপোতে শুধু ZIP আছে, project/ এখনো নেই
+            ZIP_FILE=$(find . -maxdepth 2 -type f -name "*.zip" -printf "%T@ %p\n" | sort -nr | head -n 1 | cut -d' ' -f2-)
+            if [ -n "$ZIP_FILE" ] && [ -f "$ZIP_FILE" ]; then
+              echo "✅ পুরোনো ZIP থেকে প্রজেক্ট নেওয়া হচ্ছে: $ZIP_FILE"
+              NEW_ZIP="true"
+            else
+              echo "❌ রিপোজিটরিতে কোনো .zip ফাইল বা project/ ফোল্ডার পাওয়া যায়নি!"
+              exit 1
+            fi
+          fi
+
+          # ---- নতুন ZIP আনজিপ করে project/ ফোল্ডারে বসানো ----
+          rm -rf project project-tmp
+          mkdir -p project-tmp
+          unzip -q "$ZIP_FILE" -d project-tmp
+
+          INNER=$(find project-tmp -maxdepth 1 -mindepth 1 -type d | head -n 1)
+          COUNT=$(find project-tmp -maxdepth 1 -mindepth 1 | wc -l)
+          if [ "$COUNT" = "1" ] && [ -n "$INNER" ]; then
+            # ZIP-এর ভেতরে একটাই ফোল্ডার — সেটাই প্রজেক্ট
+            mv "$INNER" project
+          else
+            mkdir -p project
+            cp -a project-tmp/. project/
+          fi
+          rm -rf project-tmp
+
+          if [ ! -f project/package.json ]; then
+            echo "❌ জিপের ভেতরে package.json পাওয়া যায়নি!"
+            exit 1
+          fi
+
+          echo "project_dir=project" >> $GITHUB_OUTPUT
+          echo "zip_base=$(basename "$ZIP_FILE" .zip | tr ' ' '_')" >> $GITHUB_OUTPUT
+          echo "new_zip=$NEW_ZIP" >> $GITHUB_OUTPUT
+
+      # ==========================================
+      # ধাপ ১.৫: আনজিপ করা প্রজেক্ট রিপোতেই কমিট করা
+      # — যাতে পরে গিটহাবেই (github.dev / পেন্সিল) এডিট করা যায়।
+      # [skip ci] দিয়ে কমিট হয়, তাই এই পুশে ওয়ার্কফ্লো আবার চলবে না।
+      # ==========================================
+      - name: Step 1.5 - Commit unzipped project back to repo
+        if: ${{ steps.find_project.outputs.new_zip == 'true' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add project
+          if git diff --cached --quiet; then
+            echo "project/-এ কোনো বদল নেই — কমিট হচ্ছে না।"
+            exit 0
+          fi
+          git commit -m "project/ আপডেট: ${{ steps.find_project.outputs.zip_base }} থেকে [skip ci]"
+          git push origin HEAD
+          echo "✅ project/ রিপোতে কমিট হয়েছে — এখন গিটহাবেই এডিট করা যাবে।"
+
+      - name: Install dependencies
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: npm install
+
+      # ==========================================
+      # ধাপ ১.৬: প্রজেক্ট একবারই বান্ডল করা
+      # — প্রতিটা still আলাদা করে বান্ডল করলে ৪৩টা still = ৪৩ বার বান্ডল
+      #   (১০-১৫ মিনিট); একবার বান্ডল করে সব still/video ওই বান্ডল
+      #   থেকেই নিলে বান্ডল হয় মাত্র একবার।
+      # ==========================================
+      - name: Step 1.6 - Bundle project once
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          npx remotion bundle src/index.ts --out-dir=build --log=error
+          test -f build/index.html && echo "✅ Bundle তৈরি হয়েছে।"
+
+      # ==========================================
+      # ধাপ ২: স্টিল তৈরি — প্রতি শটের একটা করে WebP ছবি (সিন বাই সিন)
+      # — still গুলো আগের বান্ডল (build/) থেকেই নেওয়া হয়; বান্ডল
+      #   থেকে না হলে (পুরোনো Remotion) src/index.ts দিয়ে আবার চেষ্টা হবে।
+      # ==========================================
+      - name: Step 2 - Generate Stills
+        if: ${{ (github.event.inputs.mode || 'stills') == 'stills' }}
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          pip install -q pillow
+          mkdir -p out/stills
+
+          python3 - << 'EOF'
+          import re, json
+
+          def extract_shots_array(text):
+              # SHOTS_FULL = [ ... ] — ব্র্যাকেট গুনে ঠিক জায়গায় শেষ করা (greedy regex নয়)
+              m = re.search(r'export const SHOTS_FULL[^=]*=\s*\[', text)
+              if not m:
+                  return None
+              start = m.end() - 1
+              depth, i, in_str, esc = 0, start, None, False
+              while i < len(text):
+                  c = text[i]
+                  if in_str:
+                      if esc: esc = False
+                      elif c == '\\': esc = True
+                      elif c == in_str: in_str = None
+                  else:
+                      if c in '"\'`': in_str = c
+                      elif c == '[': depth += 1
+                      elif c == ']':
+                          depth -= 1
+                          if depth == 0: break
+                  i += 1
+              return text[start:i+1]
+
+          def strip_comments(s):
+              # স্ট্রিংয়ের ভেতরের // বাদ দিয়ে, আসল // আর /* */ কমেন্ট মোছা
+              out, i, in_str, esc = [], 0, None, False
+              while i < len(s):
+                  c = s[i]
+                  if in_str:
+                      out.append(c)
+                      if esc: esc = False
+                      elif c == '\\': esc = True
+                      elif c == in_str: in_str = None
+                      i += 1
+                  elif c in '"\'`':
+                      in_str = c; out.append(c); i += 1
+                  elif c == '/' and i + 1 < len(s) and s[i+1] == '/':
+                      while i < len(s) and s[i] != '\n': i += 1
+                  elif c == '/' and i + 1 < len(s) and s[i+1] == '*':
+                      j = s.find('*/', i + 2)
+                      i = len(s) if j == -1 else j + 2
+                  else:
+                      out.append(c); i += 1
+              return ''.join(out)
+
+          def single_to_double(s):
+              # single-quoted স্ট্রিং double-quoted করা (শুধু fallback হিসেবে)
+              out, i, in_s, in_d, esc = [], 0, False, False, False
+              while i < len(s):
+                  c = s[i]
+                  if in_d:
+                      out.append(c)
+                      if esc: esc = False
+                      elif c == '\\': esc = True
+                      elif c == '"': in_d = False
+                      i += 1
+                  elif in_s:
+                      if esc: out.append(c); esc = False
+                      elif c == '\\': out.append(c); esc = True
+                      elif c == "'": out.append('"'); in_s = False
+                      elif c == '"': out.append('\\"')
+                      else: out.append(c)
+                      i += 1
+                  elif c == "'":
+                      in_s = True; out.append('"'); i += 1
+                  elif c == '"':
+                      in_d = True; out.append(c); i += 1
+                  else:
+                      out.append(c); i += 1
+              return ''.join(out)
+
+          def parse_fulldata(path):
+              text = open(path, encoding='utf-8').read()
+              s = extract_shots_array(text)
+              if s is None:
+                  raise SystemExit('❌ src/fullData.ts-এ SHOTS_FULL পাওয়া যায়নি।')
+              try:
+                  return json.loads(s)
+              except json.JSONDecodeError:
+                  pass
+              s2 = re.sub(r',\s*([}\]])', r'\1', strip_comments(s))
+              s2 = re.sub(r':\s*undefined\b', ': null', s2)
+              try:
+                  return json.loads(s2)
+              except json.JSONDecodeError:
+                  pass
+              try:
+                  return json.loads(single_to_double(s2))
+              except json.JSONDecodeError as e:
+                  print(f'❌ fullData.ts-এর SHOTS_FULL পড়া যায়নি (line {e.lineno}, column {e.colno}): {e.msg}')
+                  lines = s2.split('\n')
+                  ln = e.lineno
+                  for i in range(max(0, ln-3), min(len(lines), ln+2)):
+                      mark = '>>>' if i + 1 == ln else '   '
+                      print(f'{mark} L{i+1}: {lines[i][:140]}')
+                  print('উপরে >>> চিহ্ন দেওয়া লাইনটায় ভুল আছে — ওই লাইনটা ঠিক করলেই চলবে।')
+                  raise SystemExit(1)
+
+          shots = parse_fulldata('src/fullData.ts')
+          with open('out/frames.txt', 'w', encoding='utf-8') as out:
+              for sh in shots:
+                  mid_sec = (sh['start'] + sh['end']) / 2.0
+                  frame = int(round(mid_sec * 30))
+                  out.write(f"{sh['id']} {frame}\n")
+          print(f"{len(shots)} shots")
+          EOF
+
+          cat out/frames.txt | xargs -n 2 -P 4 bash -c '
+            ID="$1"
+            FRAME="$2"
+            npx remotion still build Main "out/stills/${ID}.png" --frame="$FRAME" --scale=1.0 --log=error || npx remotion still src/index.ts Main "out/stills/${ID}.png" --frame="$FRAME" --scale=1.0 --log=error
+          ' _
+
+          # PNG স্টিলগুলো lossless WebP-তে বদলানো (পিক্সেল হুবহু একই, সাইজ ছোট)
+          python3 - << 'EOF'
+          import glob, os
+          from PIL import Image
+          for p in glob.glob("out/stills/*.png"):
+              Image.open(p).save(p[:-4] + ".webp", "WEBP", lossless=True)
+              os.remove(p)
+          print("Stills converted to WebP (lossless)")
+          EOF
+
+      # ==========================================
+      # ধাপ ৩: ফুল ভিডিও রেন্ডার (video অপশন)
+      # ==========================================
+      - name: Step 3 - Render Video (Full)
+        if: ${{ github.event.inputs.mode == 'video' }}
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          mkdir -p out
+          npx remotion render build Main out/video.mp4 --log=error || npx remotion render src/index.ts Main out/video.mp4 --log=error
+
+      # ==========================================
+      # ধাপ ৩.৫: ড্রাফ্ট ভিডিও রেন্ডার (draft অপশন)
+      # — 648×810 ছোট সাইজে দ্রুত প্রিভিউ; ফাইনাল চাইলে video অপশন।
+      # (scale 0.6 — 1080×0.6=648, 1350×0.6=810, দুটোই জোড় সংখ্যা;
+      #  0.6667 দিলে 720.036px হয়ে H264 এরর দেয়।)
+      # ==========================================
+      - name: Step 3.5 - Render Draft Video (fast preview)
+        if: ${{ github.event.inputs.mode == 'draft' }}
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          mkdir -p out
+          npx remotion render build Main out/video-draft.mp4 --scale=0.6 --crf=23 --log=error || npx remotion render src/index.ts Main out/video-draft.mp4 --scale=0.6 --crf=23 --log=error
+
+      # ==========================================
+      # ধাপ ৪: স্টিল WebP গুলো ভার্সন-নামের ZIP-এ ভরা (ফ্ল্যাট — s01.webp, s02.webp...)
+      # ==========================================
+      - name: Step 4 - Package Stills into Versioned ZIP
+        if: always()
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        env:
+          ZIP_BASE: ${{ steps.find_project.outputs.zip_base }}
+        run: |
+          if [ ! -d out/stills ]; then
+            echo "কোনো স্টিল WebP নেই — ZIP বানানো হচ্ছে না।"
+            exit 0
+          fi
+          ZIP_BASE="${ZIP_BASE:-project}"
+          ZIP_NAME="${ZIP_BASE}-stills-run-${GITHUB_RUN_NUMBER}.zip"
+          cd out/stills
+          if ! ls *.webp >/dev/null 2>&1; then
+            echo "কোনো স্টিল WebP নেই — ZIP বানানো হচ্ছে না।"
+            exit 0
+          fi
+          zip -q "$ZIP_NAME" *.webp
+          mv "$ZIP_NAME" ..
+          cd ..
+          echo "✅ $ZIP_NAME তৈরি হয়েছে।"
+          ls -la "$ZIP_NAME"
+
+      # ==========================================
+      # ধাপ ৪.৫: ৫টি মূল ফাইল (Backgrounds / fullData / Characters / Overlays / FullVideo) এক ZIP-এ
+      # — স্টিলের ZIP-এর পাশাপাশি রিলিজে আপলোড হবে, আলাদা করে ডাউনলোড করা যাবে
+      # ==========================================
+      - name: Step 4.5 - Package 5 Main Files into ZIP
+        if: always()
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        env:
+          ZIP_BASE: ${{ steps.find_project.outputs.zip_base }}
+        run: |
+          mkdir -p out
+          FILES=""
+          for f in src/Backgrounds.tsx src/fullData.ts src/Characters.tsx src/Overlays.tsx src/FullVideo.tsx; do
+            if [ -f "$f" ]; then
+              FILES="$FILES $f"
+            else
+              echo "⚠️ পাওয়া যায়নি: $f"
+            fi
+          done
+          if [ -z "$FILES" ]; then
+            echo "মূল ৫ ফাইলের একটাও পাওয়া যায়নি — ZIP বানানো হচ্ছে না।"
+            exit 0
+          fi
+          ZIP_BASE="${ZIP_BASE:-project}"
+          ZIP_NAME="${ZIP_BASE}-key-files-run-${GITHUB_RUN_NUMBER}.zip"
+          zip -q -j "out/$ZIP_NAME" $FILES
+          echo "✅ out/$ZIP_NAME তৈরি হয়েছে।"
+          ls -la "out/$ZIP_NAME"
+          unzip -l "out/$ZIP_NAME"
+
+      # ==========================================
+      # ধাপ ৫: রিলিজে আপলোড
+      # ==========================================
+      - name: Step 5 - Upload to GitHub Release
+        if: always()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: run-${{ github.run_number }}
+          name: "Remotion Run #${{ github.run_number }}"
+          body: |
+            সোর্স ZIP থেকে স্টিল / ভিডিও রেন্ডার করা হয়েছে।
+            ৫টি মূল ফাইল (Backgrounds / fullData / Characters / Overlays / FullVideo) আলাদা ZIP-এ আছে।
+            project/ ফোল্ডারে গিটহাবেই এডিট করা যাবে (github.dev) — এডিট শেষে Actions থেকে Run workflow চাপতে হবে।
+            Mode: ${{ github.event.inputs.mode || 'stills' }} (stills = ছবি, video = ফুল ভিডিও, draft = ড্রাফ্ট ভিডিও)
+            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          fail_on_unmatched_files: false
+          files: |
+            ${{ steps.find_project.outputs.project_dir }}/out/*.mp4
+            ${{ steps.find_project.outputs.project_dir }}/out/*-stills-run-*.zip
+            ${{ steps.find_project.outputs.project_dir }}/out/*-key-files-run-*.zip
