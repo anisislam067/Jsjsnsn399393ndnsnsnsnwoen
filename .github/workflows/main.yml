@@ -1,601 +1,107 @@
-name: Render Remotion Video (Repo + ZIP)
-
-# ============================================================
-# দুইভাবে চলে — বস যেভাবে দেবেন, সেভাবেই চলবে:
-#  ১) ZIP আপলোড (আগের মতো): ZIP পুশ করলে আনজিপ করে project/
-#     ফোল্ডারে বসাবে, রিপোতেই কমিট করে দেবে ([skip ci] দিয়ে, যাতে
-#     আবার রান না হয়), তারপর রেন্ডার করবে।
-#  ২) গিটহাবে এডিট (ম্যানুয়াল): project/-এর যত ফাইল খুশি
-#     github.dev / পেন্সিল দিয়ে এডিট করে কমিট করুন — এডিটে
-#     ওয়ার্কফ্লো নিজে চলবে না (নইলে প্রথম ফাইল এডিট করলেই
-#     অর্ধেক-এডিট করা প্রজেক্ট রেন্ডার হয়ে যেত)। এডিট শেষ হলে
-#     Actions ট্যাবে গিয়ে Run workflow চাপলেই চলবে।
-#
-# Run workflow চাপলে ড্রপডাউনে ৩টা অপশন আসবে:
-#   stills = প্রতি শটের ছবি (WebP ZIP) — ZIP পুশ করলেও এটাই চলে
-#   video  = ফুল ভিডিও রেন্ডার (1080×1350, video.mp4)
-#   draft  = ড্রাফ্ট ভিডিও রেন্ডার (648×810, দ্রুত প্রিভিউ, video-draft.mp4)
-#   stills রান করলে আরেকটা ZIP আসবে — কনট্যাক্ট শিট (সর্বোচ্চ ১০টা ছবি,
-#   ৩ কলাম × ২ সারি, ক্রিম ব্যাকগ্রাউন্ড, স্টিল চেক করার জন্য)
-#   আর একটা PDF আসবে — স্টিল চেকের PDF (প্রতি পেজে ২টা স্টিল, ল্যান্ডস্কেপ)।
-# ============================================================
+name: Render Remotion Video
 
 on:
-  push:
-    paths:
-      - '**.zip'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'কী চালাতে চান? stills = ছবি (WebP ZIP), video = ফুল ভিডিও রেন্ডার, draft = দ্রুত ড্রাফ্ট ভিডিও'
+        description: 'রেন্ডার মোড সিলেক্ট করুন'
         required: true
-        default: 'stills'
+        default: 'draft'
         type: choice
         options:
-          - stills
-          - video
+          - grid
           - draft
+          - full
 
 jobs:
   render:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      # ==========================================
-      # ধাপ ১: প্রজেক্ট খোঁজা — নতুন ZIP নাকি রিপোর project/ ফোল্ডার
-      # ==========================================
-      - name: Step 1 - Find project (new ZIP or repo folder)
-        id: find_project
+      - name: Install system dependencies (Chrome/FFmpeg/Pillow)
         run: |
-          # ১. পুশ করা কমিটগুলোতে নতুন .zip এসেছে কি না
-          #    (শুধু এই পুশের কমিট দেখা — পুরোনো ZIP কমিট গুনলে গিটহাবের এডিট মুছে যেত!)
-          BEFORE="${{ github.event.before }}"
-          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
-            ZIP_FILE=$(git diff --name-only --diff-filter=AM "$BEFORE" HEAD -- '*.zip' | head -n 1)
-          else
-            ZIP_FILE=$(git show --name-only --pretty=format: --diff-filter=AM HEAD -- '*.zip' | head -n 1)
-          fi
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg unzip python3-pil
 
-          if [ -n "$ZIP_FILE" ] && [ -f "$ZIP_FILE" ]; then
-            echo "✅ নতুন ZIP পাওয়া গেছে: $ZIP_FILE"
-            NEW_ZIP="true"
-          elif [ -f project/package.json ]; then
-            # ZIP নয় — গিটহাবে এডিট করা ফাইল দিয়েই চলবে (এডিট মুছবে না)
-            echo "✅ রিপোর project/ ফোল্ডার ব্যবহার হচ্ছে (গিটহাবে এডিট করা ফাইল)"
-            echo "project_dir=project" >> $GITHUB_OUTPUT
-            echo "zip_base=project" >> $GITHUB_OUTPUT
-            echo "new_zip=false" >> $GITHUB_OUTPUT
-            exit 0
-          else
-            # প্রথমবার নতুন ওয়ার্কফ্লো চালানো — রিপোতে শুধু ZIP আছে, project/ এখনো নেই
-            ZIP_FILE=$(find . -maxdepth 2 -type f -name "*.zip" -printf "%T@ %p\n" | sort -nr | head -n 1 | cut -d' ' -f2-)
-            if [ -n "$ZIP_FILE" ] && [ -f "$ZIP_FILE" ]; then
-              echo "✅ পুরোনো ZIP থেকে প্রজেক্ট নেওয়া হচ্ছে: $ZIP_FILE"
-              NEW_ZIP="true"
-            else
-              echo "❌ রিপোজিটরিতে কোনো .zip ফাইল বা project/ ফোল্ডার পাওয়া যায়নি!"
-              exit 1
-            fi
-          fi
-
-          # ---- নতুন ZIP আনজিপ করে project/ ফোল্ডারে বসানো ----
-          rm -rf project project-tmp
-          mkdir -p project-tmp
-          unzip -q "$ZIP_FILE" -d project-tmp
-
-          INNER=$(find project-tmp -maxdepth 1 -mindepth 1 -type d | head -n 1)
-          COUNT=$(find project-tmp -maxdepth 1 -mindepth 1 | wc -l)
-          if [ "$COUNT" = "1" ] && [ -n "$INNER" ]; then
-            # ZIP-এর ভেতরে একটাই ফোল্ডার — সেটাই প্রজেক্ট
-            mv "$INNER" project
-          else
-            mkdir -p project
-            cp -a project-tmp/. project/
-          fi
-          rm -rf project-tmp
-
-          if [ ! -f project/package.json ]; then
-            echo "❌ জিপের ভেতরে package.json পাওয়া যায়নি!"
-            exit 1
-          fi
-
-          echo "project_dir=project" >> $GITHUB_OUTPUT
-          echo "zip_base=$(basename "$ZIP_FILE" .zip | tr ' ' '_')" >> $GITHUB_OUTPUT
-          echo "new_zip=$NEW_ZIP" >> $GITHUB_OUTPUT
-
-      # ==========================================
-      # ধাপ ১.৫: আনজিপ করা প্রজেক্ট রিপোতেই কমিট করা
-      # — যাতে পরে গিটহাবেই (github.dev / পেন্সিল) এডিট করা যায়।
-      # [skip ci] দিয়ে কমিট হয়, তাই এই পুশে ওয়ার্কফ্লো আবার চলবে না।
-      # ==========================================
-      - name: Step 1.5 - Commit unzipped project back to repo
-        if: ${{ steps.find_project.outputs.new_zip == 'true' }}
+      - name: Unzip newest project ZIP
+        id: unzip
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add project
-          if git diff --cached --quiet; then
-            echo "project/-এ কোনো বদল নেই — কমিট হচ্ছে না।"
-            exit 0
-          fi
-          git commit -m "project/ আপডেট: ${{ steps.find_project.outputs.zip_base }} থেকে [skip ci]"
-          git push origin HEAD
-          echo "✅ project/ রিপোতে কমিট হয়েছে — এখন গিটহাবেই এডিট করা যাবে।"
+          ZIP_FILE=$(ls -t *.zip | head -n 1)
+          echo "Found ZIP: $ZIP_FILE"
+          unzip -o "$ZIP_FILE" -d work_proj
+          PROJ_DIR=$(find work_proj -maxdepth 2 -name "package.json" -exec dirname {} \; | head -n 1)
+          echo "proj_dir=$PROJ_DIR" >> $GITHUB_OUTPUT
+          echo "Project directory: $PROJ_DIR"
 
-      - name: Install dependencies
-        working-directory: ${{ steps.find_project.outputs.project_dir }}
+      - name: Install npm dependencies
+        working-directory: ${{ steps.unzip.outputs.proj_dir }}
         run: npm install
 
-      # ==========================================
-      # ধাপ ১.৬: প্রজেক্ট একবারই বান্ডল করা
-      # — প্রতিটা still আলাদা করে বান্ডল করলে ৪৩টা still = ৪৩ বার বান্ডল
-      #   (১০-১৫ মিনিট); একবার বান্ডল করে সব still/video ওই বান্ডল
-      #   থেকেই নিলে বান্ডল হয় মাত্র একবার।
-      # ==========================================
-      - name: Step 1.6 - Bundle project once
-        working-directory: ${{ steps.find_project.outputs.project_dir }}
+      - name: Render Still Grid (grid mode)
+        if: ${{ github.event.inputs.mode == 'grid' }}
+        working-directory: ${{ steps.unzip.outputs.proj_dir }}
         run: |
-          npx remotion bundle src/index.ts --out-dir=build --log=error
-          test -f build/index.html && echo "✅ Bundle তৈরি হয়েছে।"
-
-      # ==========================================
-      # ধাপ ২: স্টিল তৈরি — প্রতি শটের একটা করে WebP ছবি (সিন বাই সিন)
-      # — still গুলো আগের বান্ডল (build/) থেকেই নেওয়া হয়; বান্ডল
-      #   থেকে না হলে (পুরোনো Remotion) src/index.ts দিয়ে আবার চেষ্টা হবে।
-      # ==========================================
-      - name: Step 2 - Generate Stills
-        if: ${{ (github.event.inputs.mode || 'stills') == 'stills' }}
-        working-directory: ${{ steps.find_project.outputs.project_dir }}
-        run: |
-          pip install -q pillow
           mkdir -p out/stills
-
           python3 - << 'EOF'
-          import re, json
+          import re, json, subprocess, os
+          from PIL import Image, ImageDraw
 
-          def extract_shots_array(text):
-              # SHOTS_FULL = [ ... ] — ব্র্যাকেট গুনে ঠিক জায়গায় শেষ করা (greedy regex নয়)
-              m = re.search(r'export const SHOTS_FULL[^=]*=\s*\[', text)
-              if not m:
-                  return None
-              start = m.end() - 1
-              depth, i, in_str, esc = 0, start, None, False
-              while i < len(text):
-                  c = text[i]
-                  if in_str:
-                      if esc: esc = False
-                      elif c == '\\': esc = True
-                      elif c == in_str: in_str = None
-                  else:
-                      if c in '"\'`': in_str = c
-                      elif c == '[': depth += 1
-                      elif c == ']':
-                          depth -= 1
-                          if depth == 0: break
-                  i += 1
-              return text[start:i+1]
+          raw = open("src/fullData.ts", encoding="utf-8").read()
+          m = re.search(r"export const SHOTS_FULL[^=]*=\s*(\[.*\]);", raw, re.S)
+          shots = json.loads(m.group(1))
+          fps = 30
 
-          def strip_comments(s):
-              # স্ট্রিংয়ের ভেতরের // বাদ দিয়ে, আসল // আর /* */ কমেন্ট মোছা
-              out, i, in_str, esc = [], 0, None, False
-              while i < len(s):
-                  c = s[i]
-                  if in_str:
-                      out.append(c)
-                      if esc: esc = False
-                      elif c == '\\': esc = True
-                      elif c == in_str: in_str = None
-                      i += 1
-                  elif c in '"\'`':
-                      in_str = c; out.append(c); i += 1
-                  elif c == '/' and i + 1 < len(s) and s[i+1] == '/':
-                      while i < len(s) and s[i] != '\n': i += 1
-                  elif c == '/' and i + 1 < len(s) and s[i+1] == '*':
-                      j = s.find('*/', i + 2)
-                      i = len(s) if j == -1 else j + 2
-                  else:
-                      out.append(c); i += 1
-              return ''.join(out)
+          stills = []
+          for sh in shots:
+              mid_sec = (sh["startSec"] + sh["endSec"]) / 2.0
+              frame = int(round(mid_sec * fps))
+              out_path = f"out/stills/{sh['id']}_f{frame}.png"
+              subprocess.run(
+                  ["npx", "remotion", "still", "src/index.ts", "Main", out_path, f"--frame={frame}", "--scale=0.5"],
+                  check=True
+              )
+              stills.append((sh["id"], out_path))
 
-          def single_to_double(s):
-              # single-quoted স্ট্রিং double-quoted করা (শুধু fallback হিসেবে)
-              out, i, in_s, in_d, esc = [], 0, False, False, False
-              while i < len(s):
-                  c = s[i]
-                  if in_d:
-                      out.append(c)
-                      if esc: esc = False
-                      elif c == '\\': esc = True
-                      elif c == '"': in_d = False
-                      i += 1
-                  elif in_s:
-                      if esc: out.append(c); esc = False
-                      elif c == '\\': out.append(c); esc = True
-                      elif c == "'": out.append('"'); in_s = False
-                      elif c == '"': out.append('\\"')
-                      else: out.append(c)
-                      i += 1
-                  elif c == "'":
-                      in_s = True; out.append('"'); i += 1
-                  elif c == '"':
-                      in_d = True; out.append(c); i += 1
-                  else:
-                      out.append(c); i += 1
-              return ''.join(out)
-
-          def parse_fulldata(path):
-              text = open(path, encoding='utf-8').read()
-              s = extract_shots_array(text)
-              if s is None:
-                  raise SystemExit('❌ src/fullData.ts-এ SHOTS_FULL পাওয়া যায়নি।')
-              try:
-                  return json.loads(s)
-              except json.JSONDecodeError:
-                  pass
-              s2 = re.sub(r',\s*([}\]])', r'\1', strip_comments(s))
-              s2 = re.sub(r':\s*undefined\b', ': null', s2)
-              try:
-                  return json.loads(s2)
-              except json.JSONDecodeError:
-                  pass
-              try:
-                  return json.loads(single_to_double(s2))
-              except json.JSONDecodeError as e:
-                  print(f'❌ fullData.ts-এর SHOTS_FULL পড়া যায়নি (line {e.lineno}, column {e.colno}): {e.msg}')
-                  lines = s2.split('\n')
-                  ln = e.lineno
-                  for i in range(max(0, ln-3), min(len(lines), ln+2)):
-                      mark = '>>>' if i + 1 == ln else '   '
-                      print(f'{mark} L{i+1}: {lines[i][:140]}')
-                  print('উপরে >>> চিহ্ন দেওয়া লাইনটায় ভুল আছে — ওই লাইনটা ঠিক করলেই চলবে।')
-                  raise SystemExit(1)
-
-          shots = parse_fulldata('src/fullData.ts')
-          with open('out/frames.txt', 'w', encoding='utf-8') as out:
-              for sh in shots:
-                  mid_sec = (sh['start'] + sh['end']) / 2.0
-                  frame = int(round(mid_sec * 30))
-                  out.write(f"{sh['id']} {frame}\n")
-          print(f"{len(shots)} shots")
+          # 4x3 Contact Sheet Grids
+          cols, rows = 4, 3
+          per_page = cols * rows
+          tw, th = 270, 338
+          for page in range(0, len(stills), per_page):
+              chunk = stills[page:page + per_page]
+              grid = Image.new("RGB", (cols * tw, rows * th), (28, 19, 12))
+              draw = ImageDraw.Draw(grid)
+              for idx, (sid, path) in enumerate(chunk):
+                  im = Image.open(path).resize((tw, th))
+                  x = (idx % cols) * tw
+                  y = (idx // cols) * th
+                  grid.paste(im, (x, y))
+                  draw.rectangle([x + 6, y + 6, x + 70, y + 32], fill=(28, 19, 12))
+                  draw.text((x + 14, y + 12), sid, fill=(244, 199, 107))
+              grid.save(f"out/grid_page_{page // per_page + 1}.png")
           EOF
 
-          cat out/frames.txt | xargs -n 2 -P 4 bash -c '
-            ID="$1"
-            FRAME="$2"
-            npx remotion still build Main "out/stills/${ID}.png" --frame="$FRAME" --scale=1.0 --log=error || npx remotion still src/index.ts Main "out/stills/${ID}.png" --frame="$FRAME" --scale=1.0 --log=error
-          ' _
-
-          # PNG স্টিলগুলো lossless WebP-তে বদলানো (পিক্সেল হুবহু একই, সাইজ ছোট)
-          python3 - << 'EOF'
-          import glob, os
-          from PIL import Image
-          for p in glob.glob("out/stills/*.png"):
-              Image.open(p).save(p[:-4] + ".webp", "WEBP", lossless=True)
-              os.remove(p)
-          print("Stills converted to WebP (lossless)")
-          EOF
-
-      # ==========================================
-      # ==========================================
-      # ধাপ ২.৫: কনট্যাক্ট শিট বানানো — স্টিল চেক করার জন্য
-      # — সব স্টিল মিলিয়ে সর্বোচ্চ ১০টা ছবি (৫০টা থাকলে ১০ ভাগে ৫টা করে,
-      #   ৫৪টা থাকলে ৫-৬টা করে); প্রতিটা শিটে ৩ কলাম × ২ সারি, ক্রিম
-      #   ব্যাকগ্রাউন্ড, উপরে প্রজেক্টের নাম + রেঞ্জ (s01 – s06), প্রতিটা
-      #   স্টিলের নিচে সাদা স্ট্রিপে শট নম্বর; স্টিল ফুল রেজোলিউশন।
-      # ==========================================
-      - name: Step 2.5 - Build Contact Sheets (check stills)
-        if: ${{ (github.event.inputs.mode || 'stills') == 'stills' }}
-        working-directory: ${{ steps.find_project.outputs.project_dir }}
-        env:
-          SHEET_TITLE: ${{ steps.find_project.outputs.zip_base }}
-        run: |
-          pip install -q pillow
-          FONT=$(ls public/fonts/*.ttf 2>/dev/null | head -n 1)
-          STILLS_DIR=out/stills OUT_DIR=out/contact-sheets FONT_PATH="$FONT" python3 - << 'EOF'
-          # কনট্যাক্ট শিট বানানো — বসের নিয়ম:
-          # সব স্টিল মিলিয়ে সর্বোচ্চ ১০টা ছবি (৫০টা থাকলে ১০ ভাগে ৫টা করে, ৫৪টা থাকলে ৫-৬টা করে)।
-          # প্রতিটা শিটে ৩ কলাম × ২ সারি, ক্রিম ব্যাকগ্রাউন্ড, উপরে গল্পের নাম + রেঞ্জ (s01 – s06),
-          # প্রতিটা স্টিলের নিচে সাদা স্ট্রিপে শট নম্বর (s01...), পাতলা গাঢ় বর্ডার, স্টিল ফুল রেজোলিউশন।
-          import glob, os, re
-          from PIL import Image, ImageDraw, ImageFont
-          
-          STILLS_DIR = os.environ.get('STILLS_DIR', 'out/stills')
-          OUT_DIR = os.environ.get('OUT_DIR', 'out/contact-sheets')
-          TITLE = os.environ.get('SHEET_TITLE', 'project').replace('_', ' ').strip() or 'project'
-          FONT_PATH = os.environ.get('FONT_PATH', '')
-          os.makedirs(OUT_DIR, exist_ok=True)
-          
-          def shot_key(name):
-              base = os.path.splitext(os.path.basename(name))[0]
-              m = re.match(r'^[Ss](\d+)$', base)
-              if m:
-                  return (0, int(m.group(1)))
-              return (1, base.lower())  # CTA-র মতো নাম শেষে
-          
-          files = sorted(glob.glob(os.path.join(STILLS_DIR, '*.webp')), key=shot_key)
-          if not files:
-              print('কোনো স্টিল পাওয়া যায়নি — শিট বানানো হচ্ছে না।')
-              raise SystemExit(0)
-          
-          n = len(files)
-          if n <= 50:
-              groups = [files[i:i+5] for i in range(0, n, 5)]
-          else:
-              base, rem = divmod(n, 10)
-              groups, idx = [], 0
-              for g in range(10):
-                  size = base + (1 if g < rem else 0)
-                  groups.append(files[idx:idx+size]); idx += size
-          
-          w0, h0 = Image.open(files[0]).size  # স্টিলের আসল সাইজ (এই প্রজেক্টে 1080x1350)
-          COLS, ROWS = 3, 2
-          MARGIN, GAP = max(16, w0//45), max(14, w0//54)
-          TITLE_H = max(160, h0//5)
-          LABEL_H = max(80, h0//12)
-          CREAM, WHITE, BROWN = (246, 240, 225), (255, 255, 255), (58, 42, 26)
-          f_title = ImageFont.truetype(FONT_PATH, max(56, w0//11)) if FONT_PATH else ImageFont.load_default()
-          f_range = ImageFont.truetype(FONT_PATH, max(44, w0//15)) if FONT_PATH else ImageFont.load_default()
-          f_label = ImageFont.truetype(FONT_PATH, max(44, w0//16)) if FONT_PATH else ImageFont.load_default()
-          
-          sheet_w = COLS*w0 + (COLS+1)*GAP
-          sheet_h = TITLE_H + ROWS*(h0+LABEL_H) + (ROWS+1)*GAP
-          
-          for gi, group in enumerate(groups, 1):
-              ids = [os.path.splitext(os.path.basename(f))[0] for f in group]
-              rng = f"{ids[0].lower()} – {ids[-1].lower()}"
-              sheet = Image.new('RGB', (sheet_w, sheet_h), CREAM)
-              d = ImageDraw.Draw(sheet)
-              tw = d.textlength(TITLE, font=f_title)
-              d.text(((sheet_w-tw)/2, TITLE_H//6), TITLE, font=f_title, fill=BROWN)
-              rw = d.textlength(rng, font=f_range)
-              d.text(((sheet_w-rw)/2, TITLE_H//6 + max(70, w0//11)), rng, font=f_range, fill=BROWN)
-              for i, f in enumerate(group):
-                  im = Image.open(f).convert('RGB')
-                  col, row = i % COLS, i // COLS
-                  x = GAP + col*(w0+GAP)
-                  y = TITLE_H + GAP + row*(h0+LABEL_H+GAP)
-                  sheet.paste(im, (x, y))
-                  d.rectangle([x, y, x+w0-1, y+h0+LABEL_H-1], outline=BROWN, width=3)
-                  d.rectangle([x+3, y+h0+3, x+w0-4, y+h0+LABEL_H-4], fill=WHITE)
-                  lab = ids[i].lower()
-                  lw = d.textlength(lab, font=f_label)
-                  d.text((x + (w0-lw)/2, y + h0 + LABEL_H//5), lab, font=f_label, fill=BROWN)
-              out = os.path.join(OUT_DIR, f"contact-sheet-{gi:02d}-{ids[0].lower()}-{ids[-1].lower()}.jpg")
-              sheet.save(out, 'JPEG', quality=95)
-              print(f"শিট {gi}/{len(groups)}: {ids[0]}–{ids[-1]} -> {os.path.basename(out)} ({sheet.size[0]}x{sheet.size[1]})")
-          print(f"মোট {len(groups)}টা শিট বানানো হয়েছে।")
-          EOF
-
-      # ==========================================
-      # ধাপ ২.৬: স্টিল চেকের PDF বানানো — প্রতি পেজে ২টা স্টিল
-      # — A4 ল্যান্ডস্কেপ, পাশাপাশি ২টা করে; উপরে কোনো লেখা নেই, শুধু
-      #   প্রতিটা স্টিলের নিচে শর্ট আইডি (s01...); স্টিল ফুল রেজোলিউশনে
-      #   এমবেড করা, তাই জুম করলেও ফাটবে না। রিলিজ থেকে PDF ডাউনলোড
-      #   করলেই চেক করা যাবে।
-      # ==========================================
-      - name: Step 2.6 - Build Stills Check PDF (2 per page)
-        if: ${{ (github.event.inputs.mode || 'stills') == 'stills' }}
-        working-directory: ${{ steps.find_project.outputs.project_dir }}
-        env:
-          ZIP_BASE: ${{ steps.find_project.outputs.zip_base }}
-        run: |
-          pip install -q pillow reportlab
-          FONT=$(ls public/fonts/*.ttf 2>/dev/null | head -n 1)
-          STILLS_DIR=out/stills OUT_PDF="out/${ZIP_BASE:-project}-stills-check-run-${GITHUB_RUN_NUMBER}.pdf" FONT_PATH="$FONT" python3 - << 'EOF'
-          # স্টিল চেকের PDF — বসের নিয়ম:
-          # প্রতি পেজে ২টা স্টিল (A4 ল্যান্ডস্কেপ, পাশাপাশি), উপরে কোনো লেখা নেই,
-          # শুধু প্রতিটা স্টিলের নিচে সাদা স্ট্রিপে শর্ট আইডি (s01...); স্টিল ফুল রেজোলিউশনে
-          # এমবেড করা, তাই জুম করলেও ফাটবে না।
-          import glob, os, re
-          from PIL import Image, ImageDraw, ImageFont
-          from reportlab.lib.pagesizes import landscape, A4
-          from reportlab.lib.colors import HexColor
-          from reportlab.pdfgen import canvas
-          from reportlab.lib.utils import ImageReader
-          
-          STILLS_DIR = os.environ.get('STILLS_DIR', 'out/stills')
-          OUT_PDF = os.environ.get('OUT_PDF', 'out/stills-check.pdf')
-          FONT_PATH = os.environ.get('FONT_PATH', '')
-          TMP = os.environ.get('TMP_DIR', '/tmp/pdf-build')
-          os.makedirs(TMP, exist_ok=True)
-          
-          def shot_key(name):
-              base = os.path.splitext(os.path.basename(name))[0]
-              m = re.match(r'^[Ss](\d+)$', base)
-              return (0, int(m.group(1))) if m else (1, base.lower())
-          
-          files = sorted(glob.glob(os.path.join(STILLS_DIR, '*.webp')), key=shot_key)
-          if not files:
-              print('কোনো স্টিল পাওয়া যায়নি — PDF বানানো হচ্ছে না।')
-              raise SystemExit(0)
-          
-          jpgs = []
-          for f in files:
-              base = os.path.splitext(os.path.basename(f))[0]
-              out = os.path.join(TMP, base + '.jpg')
-              Image.open(f).convert('RGB').save(out, 'JPEG', quality=95)
-              jpgs.append((base, out))
-          
-          def text_png(text, px, path):
-              font = ImageFont.truetype(FONT_PATH, px) if FONT_PATH else ImageFont.load_default()
-              tmp = Image.new('RGBA', (10, 10), (0, 0, 0, 0))
-              d = ImageDraw.Draw(tmp)
-              bbox = d.textbbox((0, 0), text, font=font)
-              w, h = bbox[2]-bbox[0]+8, bbox[3]-bbox[1]+8
-              im = Image.new('RGBA', (w, h), (0, 0, 0, 0))
-              d = ImageDraw.Draw(im)
-              d.text((4-bbox[0], 4-bbox[1]), text, font=font, fill=(58, 42, 26, 255))
-              im.save(path)
-              return w, h
-          
-          PW, PH = landscape(A4)
-          CREAM, WHITE, BROWN = HexColor('#f6f0e1'), HexColor('#ffffff'), HexColor('#3a2a1a')
-          MARGIN, GAP, LABEL_H = 28, 16, 24
-          
-          c = canvas.Canvas(OUT_PDF, pagesize=landscape(A4))
-          pages = [jpgs[i:i+2] for i in range(0, len(jpgs), 2)]
-          for pi, page in enumerate(pages, 1):
-              c.setFillColor(CREAM)
-              c.rect(0, 0, PW, PH, stroke=0, fill=1)
-              avail_h = PH - 2*MARGIN
-              cell_h = avail_h - LABEL_H
-              cell_w = min(cell_h * 1080 / 1350, (PW - 2*MARGIN - GAP) / 2)
-              cell_h = cell_w * 1350 / 1080
-              grid_x0 = (PW - (2*cell_w + GAP)) / 2
-              top = (PH + cell_h + LABEL_H) / 2
-              for i, (base, jpg) in enumerate(page):
-                  x = grid_x0 + i * (cell_w + GAP)
-                  y_top = top
-                  y = y_top - cell_h
-                  c.drawImage(ImageReader(jpg), x, y, width=cell_w, height=cell_h, preserveAspectRatio=True, mask='auto')
-                  c.setStrokeColor(BROWN); c.setLineWidth(1)
-                  c.rect(x, y - LABEL_H, cell_w, cell_h + LABEL_H, stroke=1, fill=0)
-                  c.setFillColor(WHITE)
-                  c.rect(x+1, y - LABEL_H + 1, cell_w - 2, LABEL_H - 2, stroke=0, fill=1)
-                  lp = os.path.join(TMP, f'lab-{pi}-{i}.png')
-                  lw, lh = text_png(base.lower(), 36, lp)
-                  lab_w = 44
-                  lab_h = lab_w * lh / lw
-                  c.drawImage(ImageReader(lp), x + (cell_w-lab_w)/2, y - LABEL_H + (LABEL_H-lab_h)/2, width=lab_w, height=lab_h, mask='auto')
-              c.showPage()
-          c.save()
-          print(f"{len(pages)} পাতার PDF বানানো হয়েছে: {OUT_PDF}")
-          EOF
-
-      # ধাপ ৩: ফুল ভিডিও রেন্ডার (video অপশন)
-      # ==========================================
-      - name: Step 3 - Render Video (Full)
-        if: ${{ github.event.inputs.mode == 'video' }}
-        working-directory: ${{ steps.find_project.outputs.project_dir }}
-        run: |
-          mkdir -p out
-          npx remotion render build Main out/video.mp4 --log=error || npx remotion render src/index.ts Main out/video.mp4 --log=error
-
-      # ==========================================
-      # ধাপ ৩.৫: ড্রাফ্ট ভিডিও রেন্ডার (draft অপশন)
-      # — 648×810 ছোট সাইজে দ্রুত প্রিভিউ; ফাইনাল চাইলে video অপশন।
-      # (scale 0.6 — 1080×0.6=648, 1350×0.6=810, দুটোই জোড় সংখ্যা;
-      #  0.6667 দিলে 720.036px হয়ে H264 এরর দেয়।)
-      # ==========================================
-      - name: Step 3.5 - Render Draft Video (fast preview)
+      - name: Render Draft Video (draft mode)
         if: ${{ github.event.inputs.mode == 'draft' }}
-        working-directory: ${{ steps.find_project.outputs.project_dir }}
-        run: |
-          mkdir -p out
-          npx remotion render build Main out/video-draft.mp4 --scale=0.6 --crf=23 --log=error || npx remotion render src/index.ts Main out/video-draft.mp4 --scale=0.6 --crf=23 --log=error
+        working-directory: ${{ steps.unzip.outputs.proj_dir }}
+        run: npm run render-draft
 
-      # ==========================================
-      # ধাপ ৪: স্টিল WebP গুলো ভার্সন-নামের ZIP-এ ভরা (ফ্ল্যাট — s01.webp, s02.webp...)
-      # ==========================================
-      - name: Step 4 - Package Stills into Versioned ZIP
-        if: always()
-        working-directory: ${{ steps.find_project.outputs.project_dir }}
-        env:
-          ZIP_BASE: ${{ steps.find_project.outputs.zip_base }}
-        run: |
-          if [ ! -d out/stills ]; then
-            echo "কোনো স্টিল WebP নেই — ZIP বানানো হচ্ছে না।"
-            exit 0
-          fi
-          ZIP_BASE="${ZIP_BASE:-project}"
-          ZIP_NAME="${ZIP_BASE}-stills-run-${GITHUB_RUN_NUMBER}.zip"
-          cd out/stills
-          if ! ls *.webp >/dev/null 2>&1; then
-            echo "কোনো স্টিল WebP নেই — ZIP বানানো হচ্ছে না।"
-            exit 0
-          fi
-          zip -q "$ZIP_NAME" *.webp
-          mv "$ZIP_NAME" ..
-          cd ..
-          echo "✅ $ZIP_NAME তৈরি হয়েছে।"
-          ls -la "$ZIP_NAME"
+      - name: Render Full HD Video (full mode)
+        if: ${{ github.event.inputs.mode == 'full' }}
+        working-directory: ${{ steps.unzip.outputs.proj_dir }}
+        run: npm run render
 
-      # ==========================================
-      # ==========================================
-      # ধাপ ৪.২: কনট্যাক্ট শিটগুলো এক ZIP-এ (স্টিল চেক করার জন্য)
-      # ==========================================
-      - name: Step 4.2 - Package Contact Sheets into ZIP
-        if: always()
-        working-directory: ${{ steps.find_project.outputs.project_dir }}
-        env:
-          ZIP_BASE: ${{ steps.find_project.outputs.zip_base }}
-        run: |
-          if [ ! -d out/contact-sheets ] || ! ls out/contact-sheets/*.jpg >/dev/null 2>&1; then
-            echo "কোনো কনট্যাক্ট শিট নেই — ZIP বানানো হচ্ছে না।"
-            exit 0
-          fi
-          ZIP_BASE="${ZIP_BASE:-project}"
-          ZIP_NAME="${ZIP_BASE}-contact-sheets-run-${GITHUB_RUN_NUMBER}.zip"
-          cd out/contact-sheets
-          zip -q "$ZIP_NAME" *.jpg
-          mv "$ZIP_NAME" ..
-          cd ..
-          echo "✅ $ZIP_NAME তৈরি হয়েছে।"
-          ls -la "$ZIP_NAME"
-
-      # ধাপ ৪.৫: ৫টি মূল ফাইল (Backgrounds / fullData / Characters / Overlays / FullVideo) এক ZIP-এ
-      # — স্টিলের ZIP-এর পাশাপাশি রিলিজে আপলোড হবে, আলাদা করে ডাউনলোড করা যাবে
-      # ==========================================
-      - name: Step 4.5 - Package 5 Main Files into ZIP
-        if: always()
-        working-directory: ${{ steps.find_project.outputs.project_dir }}
-        env:
-          ZIP_BASE: ${{ steps.find_project.outputs.zip_base }}
-        run: |
-          mkdir -p out
-          FILES=""
-          for f in src/Backgrounds.tsx src/fullData.ts src/Characters.tsx src/Overlays.tsx src/FullVideo.tsx; do
-            if [ -f "$f" ]; then
-              FILES="$FILES $f"
-            else
-              echo "⚠️ পাওয়া যায়নি: $f"
-            fi
-          done
-          if [ -z "$FILES" ]; then
-            echo "মূল ৫ ফাইলের একটাও পাওয়া যায়নি — ZIP বানানো হচ্ছে না।"
-            exit 0
-          fi
-          ZIP_BASE="${ZIP_BASE:-project}"
-          ZIP_NAME="${ZIP_BASE}-key-files-run-${GITHUB_RUN_NUMBER}.zip"
-          zip -q -j "out/$ZIP_NAME" $FILES
-          echo "✅ out/$ZIP_NAME তৈরি হয়েছে।"
-          ls -la "out/$ZIP_NAME"
-          unzip -l "out/$ZIP_NAME"
-
-      # ==========================================
-      # ধাপ ৫: রিলিজে আপলোড
-      # ==========================================
-      - name: Step 5 - Upload to GitHub Release
-        if: always()
-        uses: softprops/action-gh-release@v2
+      - name: Upload Output Artifact
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: run-${{ github.run_number }}
-          name: "Remotion Run #${{ github.run_number }}"
-          body: |
-            সোর্স ZIP থেকে স্টিল / ভিডিও রেন্ডার করা হয়েছে।
-            ৫টি মূল ফাইল (Backgrounds / fullData / Characters / Overlays / FullVideo) আলাদা ZIP-এ আছে।
-            কনট্যাক্ট শিট (সর্বোচ্চ ১০টা ছবি, ৩×২ গ্রিড — স্টিল চেক করার জন্য) আলাদা ZIP-এ আছে।
-            স্টিল চেকের PDF (প্রতি পেজে ২টা স্টিল, ল্যান্ডস্কেপ — জুম করলেও ফাটবে না) আলাদাভাবে আপলোড হয়েছে।
-            project/ ফোল্ডারে গিটহাবেই এডিট করা যাবে (github.dev) — এডিট শেষে Actions থেকে Run workflow চাপতে হবে।
-            Mode: ${{ github.event.inputs.mode || 'stills' }} (stills = ছবি, video = ফুল ভিডিও, draft = ড্রাফ্ট ভিডিও)
-            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          fail_on_unmatched_files: false
-          files: |
-            ${{ steps.find_project.outputs.project_dir }}/out/*.mp4
-            ${{ steps.find_project.outputs.project_dir }}/out/*.pdf
-            ${{ steps.find_project.outputs.project_dir }}/out/*-stills-run-*.zip
-            ${{ steps.find_project.outputs.project_dir }}/out/*-contact-sheets-run-*.zip
-            ${{ steps.find_project.outputs.project_dir }}/out/*-key-files-run-*.zip
+          name: remotion-${{ github.event.inputs.mode }}-run-${{ github.run_number }}
+          path: ${{ steps.unzip.outputs.proj_dir }}/out/
+          retention-days: 7
