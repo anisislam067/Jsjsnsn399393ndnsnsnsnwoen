@@ -172,7 +172,7 @@ export const LibraryCharacter: React.FC<Props> = ({
   svg = setTransform(svg, prefix, 'head-group', `rotate(${headRot.toFixed(2)}, ${headPivotX}, ${headPivotY})`);
   svg = setTransform(svg, prefix, 'head-back-group', `rotate(${headRot.toFixed(2)}, ${headPivotX}, ${headPivotY})`);
 
-  // 6. Pose Handling (walk, sit, sit_bus, sit_floor, phone_ear, give_object, receive_object, wipe_eyes)
+  // 6. Pose Handling
   let bodyY = 0;
   let extraFloorSvg = '';
   let extraFgSvg = '';
@@ -196,7 +196,6 @@ export const LibraryCharacter: React.FC<Props> = ({
     svg = setDisplay(svg, prefix, 'seated-legs', true);
     bodyY = 26;
   } else if (pose === 'sit_floor') {
-    // Approved minimal dome-base + crossed feet along ground line
     svg = setDisplay(svg, prefix, 'standing-legs', false);
     svg = setDisplay(svg, prefix, 'seated-legs', false);
     bodyY = 58;
@@ -211,7 +210,6 @@ export const LibraryCharacter: React.FC<Props> = ({
       </g>
     `;
   } else if (pose === 'phone_ear') {
-    // Render foreground smartphone + gripping hand ON TOP of head/ear so NEVER occluded
     const earX = meta.width === 420 ? 154 : 140;
     const earY = meta.width === 420 ? 156 : 168;
     extraFgSvg = `
@@ -226,7 +224,6 @@ export const LibraryCharacter: React.FC<Props> = ({
       </g>
     `;
   } else if (pose === 'wipe_eyes') {
-    // Mother covering face/wiping tears with saree aanchal
     const cx = meta.width / 2;
     extraFgSvg = `
       <g id="${prefix}wipe-aanchal">
@@ -244,25 +241,29 @@ export const LibraryCharacter: React.FC<Props> = ({
     svg = setTransform(svg, prefix, 'arm-right-upper', 'rotate(42, 173, 240)');
   }
 
-  // Optional held prop (lock, saree, money, bag)
+  // 7. Optional held props (lock, saree, money, bag) - Fixed Dynamic Positions
   if (char.objectProp === 'lock') {
+    const lockY = pose === 'walk' ? 295 - Math.abs(Math.sin(globalFrame * 0.42)) * 4 : 295;
     extraFgSvg += `
-      <g transform="translate(162, 318)">
+      <g transform="translate(172, ${lockY})">
         <path d="M -7 -6 C -7 -16, 7 -16, 7 -6" fill="none" stroke="#8a7a62" stroke-width="3.2" />
         <rect x="-10" y="-6" width="20" height="17" rx="3" fill="#d9a13b" stroke="#3a261b" stroke-width="2.4" />
         <circle cx="0" cy="2" r="2.2" fill="#3a261b" />
       </g>
     `;
   } else if (char.objectProp === 'money') {
+    const moneyTrans = pose === 'give_object' 
+      ? 'translate(278, 255) rotate(-12)' 
+      : 'translate(172, 295) rotate(-12)';
     extraFgSvg += `
-      <g transform="translate(278, 260) rotate(-12)">
+      <g transform="${moneyTrans}">
         <rect x="-16" y="-9" width="32" height="18" rx="2.5" fill="#7da36b" stroke="#3a261b" stroke-width="2.4" />
         <rect x="-5" y="-9" width="10" height="18" fill="#d9a13b" stroke="#3a261b" stroke-width="1.6" />
       </g>
     `;
   } else if (char.objectProp === 'bag') {
     extraFgSvg += `
-      <g transform="translate(154, 336)">
+      <g transform="translate(168, 305)">
         <path d="M -8 -10 C -8 -18, 8 -18, 8 -10" fill="none" stroke="#3a261b" stroke-width="3" />
         <rect x="-22" y="-10" width="44" height="32" rx="5" fill="#7c5233" stroke="#3a261b" stroke-width="2.8" />
         <line x1="-22" y1="2" x2="22" y2="2" stroke="#3a261b" stroke-width="2" />
@@ -272,7 +273,6 @@ export const LibraryCharacter: React.FC<Props> = ({
 
   svg = setTransform(svg, prefix, 'character-root', `translate(0, ${bodyY.toFixed(1)})`);
 
-  // Strip outer <svg ...> and </svg> to embed cleanly inside master 720x900 SVG
   const innerSvg = svg
     .replace(/^<svg[^>]*>/, '')
     .replace(/<\/svg>$/, '');
