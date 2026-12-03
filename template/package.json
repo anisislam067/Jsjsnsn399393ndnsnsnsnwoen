@@ -1,0 +1,20 @@
+{
+  "name": "sfa-sepia-story-video",
+  "version": "1.0.0",
+  "description": "SFA 2D Sepia Bangla Story Video Template (v6.68)",
+  "scripts": {
+    "start": "npx remotion studio",
+    "render": "npx remotion render src/index.ts Main out/story_video.mp4 --codec=h264 --crf=18 --width=1080 --height=1350",
+    "render-draft": "npx remotion render src/index.ts Main out/story_video_draft.mp4 --codec=h264 --crf=26 --width=1080 --height=1350"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.220",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "remotion": "^4.0.220"
+  },
+  "devDependencies": {
+    "@types/react": "^18.2.0",
+    "typescript": "^5.4.5"
+  }
+}
