@@ -134,36 +134,36 @@ jobs:
               sid_label = str(s.get("id", idx + 1))
               subprocess.run([
                   "npx", "remotion", "still", "src/index.ts", "Main", img_path,
-                  f"--frame={frame_num}", "--width=360", "--height=450"
+                  f"--frame={frame_num}", "--width=540", "--height=675"
               ], check=True)
               tiles.append((sid_label, float(s["startSec"]), float(s["endSec"]), img_path))
 
-          cols, rows = 4, 3
+          # Landscape page with 2 shots side-by-side (1 row x 2 cols)
+          cols, rows = 2, 1
           per_page = cols * rows
-          tw, th, pad, header_h = 360, 450, 16, 36
+          tw, th, pad, header_h = 540, 675, 24, 44
+          cw = cols * tw + (cols + 1) * pad
+          ch = rows * (th + header_h) + (rows + 1) * pad
           pages = []
 
-          for p in range(math.ceil(len(tiles) / per_page)):
+          total_pages = math.ceil(len(tiles) / per_page)
+          for p in range(total_pages):
               chunk = tiles[p * per_page : (p + 1) * per_page]
-              cw = cols * tw + (cols + 1) * pad
-              ch = rows * (th + header_h) + (rows + 1) * pad
               sheet = Image.new("RGB", (cw, ch), (36, 24, 17))
               draw = ImageDraw.Draw(sheet)
+              draw.text((cw - 155, ch - 18), f"Page {p + 1}/{total_pages}", fill=(195, 172, 138))
               for idx, (sid, st, en, path) in enumerate(chunk):
-                  r, c = divmod(idx, cols)
-                  x = pad + c * (tw + pad)
-                  y = pad + r * (th + header_h + pad)
+                  x = pad + idx * (tw + pad)
+                  y = pad
                   draw.rectangle([x, y, x + tw, y + header_h], fill=(58, 38, 27))
-                  draw.text((x + 10, y + 10), f"Shot #{sid}  ({st:.2f}s - {en:.2f}s)", fill=(250, 243, 227))
+                  draw.text((x + 14, y + 13), f"Shot #{sid}   ({st:.2f}s - {en:.2f}s)", fill=(250, 243, 227))
                   im = Image.open(path).convert("RGB").resize((tw, th))
                   sheet.paste(im, (x, y + header_h))
-              page_png = f"out/grid_page_{p+1:02d}.png"
-              sheet.save(page_png)
               pages.append(sheet)
 
           if pages:
               pages[0].save("out/contact_sheet_grid.pdf", save_all=True, append_images=pages[1:])
-          print(f"✅ Grid ready: {len(tiles)} shots across {len(pages)} page(s).")
+          print(f"✅ Landscape 2-shot-per-page PDF ready: {len(tiles)} shots -> {len(pages)} pages.")
           EOF
 
       - name: Render Draft Video (Draft Mode)
@@ -187,6 +187,5 @@ jobs:
             - **Run:** `#${{ github.run_number }}`
           files: |
             ${{ steps.unzip.outputs.project_dir }}/out/*.mp4
-            ${{ steps.unzip.outputs.project_dir }}/out/grid_page_*.png
             ${{ steps.unzip.outputs.project_dir }}/out/contact_sheet_grid.pdf
           fail_on_unmatched_files: false
