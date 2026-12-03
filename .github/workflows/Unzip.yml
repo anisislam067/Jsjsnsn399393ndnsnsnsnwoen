@@ -1,0 +1,45 @@
+name: Setup Shared Assets & Template
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'shared_assets_and_template.zip'
+
+permissions:
+  contents: write
+
+jobs:
+  unzip-and-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Check ZIP Exists
+        run: |
+          if [ ! -f "shared_assets_and_template.zip" ]; then
+            echo "❌ shared_assets_and_template.zip ফাইলটি রিপোজিটরির রুটে পাওয়া যায়নি!"
+            exit 1
+          fi
+
+      - name: Unzip shared_assets & template into Repo Root
+        run: |
+          unzip -o shared_assets_and_template.zip -d .
+          rm -f shared_assets_and_template.zip
+          echo "✅ Unzipped shared_assets/ and template/ successfully:"
+          ls -la shared_assets/ template/ template/src/
+
+      - name: Commit & Push to Repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add shared_assets/ template/
+          git add -u shared_assets_and_template.zip || true
+          if git diff --staged --quiet; then
+            echo "ℹ️ কোনো নতুন পরিবর্তন নেই।"
+          else
+            git commit -m "Setup shared_assets and template folders automatically"
+            git push
+            echo "✅ রিপোজিটরিতে অটোমেটিক সেটআপ ও পুশ সম্পন্ন হয়েছে!"
+          fi
