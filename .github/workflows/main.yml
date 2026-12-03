@@ -18,6 +18,9 @@ on:
         default: ''
         type: string
 
+permissions:
+  contents: write
+
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -41,8 +44,8 @@ jobs:
         run: |
           ZIP_FILE="${{ github.event.inputs.zip_file }}"
           if [ -z "$ZIP_FILE" ]; then
-            # shared_assets_and_template.zip বাদ দিয়ে সবচেয়ে নতুন স্টোরি ZIP বেছে নেওয়া
-            ZIP_FILE=$(ls -t *.zip 2>/dev/null | grep -v '^shared_assets_and_template\.zip$' | head -n 1 || true)
+            # shared_assets_and_template.zip ও characters_all.zip বাদ দিয়ে সবচেয়ে নতুন স্টোরি ZIP নেওয়া
+            ZIP_FILE=$(ls -t *.zip 2>/dev/null | grep -Ev '^(shared_assets_and_template|characters_all)\.zip$' | head -n 1 || true)
           fi
 
           if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
@@ -61,18 +64,20 @@ jobs:
             exit 1
           fi
 
+          PROJECT_NAME=$(basename "$PROJECT_DIR")
           echo "project_dir=$PROJECT_DIR" >> $GITHUB_OUTPUT
-          echo "✅ Detected Project Dir: $PROJECT_DIR"
+          echo "project_name=$PROJECT_NAME" >> $GITHUB_OUTPUT
+          echo "✅ Detected Project Dir: $PROJECT_DIR ($PROJECT_NAME)"
 
       - name: Inject Shared Assets & Template Boilerplate
         run: |
           PROJECT_DIR="${{ steps.unzip.outputs.project_dir }}"
           mkdir -p "$PROJECT_DIR/public/sfx" "$PROJECT_DIR/src" "$PROJECT_DIR/out"
 
-          # ১. টেমপ্লেট বয়লারপ্লেট কপি (শুধু যেগুলো ZIP-এ নেই, সেগুলো বসবে; কাস্টম ফাইল ওভাররাইট হবে না)
+          # ১. টেমপ্লেট বয়লারপ্লেট ও ৬২-ক্যারেক্টার মাস্টার charSvgData.ts কপি (কাস্টম ফাইল ওভাররাইট হবে না)
           if [ -d "./template" ]; then
             cp -rn ./template/. "$PROJECT_DIR/"
-            echo "✅ Missing template files injected."
+            echo "✅ Missing template & master character files injected."
           fi
 
           # ২. অরিজিনাল ফন্ট, ওয়াটারমার্ক, BGM ও SFX ইনজেক্ট করা
@@ -166,12 +171,17 @@ jobs:
         working-directory: ${{ steps.unzip.outputs.project_dir }}
         run: npm run render
 
-      - name: Upload Render Output
-        uses: actions/upload-artifact@v4
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: remotion-${{ github.event.inputs.mode }}-output
-          path: |
+          tag_name: render-${{ github.event.inputs.mode }}-run-${{ github.run_number }}
+          name: "${{ steps.unzip.outputs.project_name }} (${{ github.event.inputs.mode }} #${{ github.run_number }})"
+          body: |
+            - **Project:** `${{ steps.unzip.outputs.project_name }}`
+            - **Mode:** `${{ github.event.inputs.mode }}`
+            - **Run:** `#${{ github.run_number }}`
+          files: |
             ${{ steps.unzip.outputs.project_dir }}/out/*.mp4
             ${{ steps.unzip.outputs.project_dir }}/out/grid_page_*.png
             ${{ steps.unzip.outputs.project_dir }}/out/contact_sheet_grid.pdf
-          retention-days: 7
+          fail_on_unmatched_files: false
