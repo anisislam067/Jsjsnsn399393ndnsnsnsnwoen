@@ -27,6 +27,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -44,8 +46,10 @@ jobs:
         run: |
           ZIP_FILE="${{ github.event.inputs.zip_file }}"
           if [ -z "$ZIP_FILE" ]; then
-            # shared_assets_and_template.zip ও characters_all.zip বাদ দিয়ে সবচেয়ে নতুন স্টোরি ZIP নেওয়া
-            ZIP_FILE=$(ls -t *.zip 2>/dev/null | grep -Ev '^(shared_assets_and_template|characters_all)\.zip$' | head -n 1 || true)
+            # গিট হিস্ট্রি দেখে সবচেয়ে শেষে আপলোড/কমিট করা স্টোরি ZIP অটোমেটিক বেছে নেওয়া
+            ZIP_FILE=$(git log --diff-filter=AM --name-only --pretty=format: -- '*.zip' \
+              | grep -Ev '^(shared_assets_and_template|characters_all)\.zip$|^$' \
+              | while IFS= read -r f; do [ -f "$f" ] && echo "$f" && break; done)
           fi
 
           if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
@@ -123,15 +127,16 @@ jobs:
           os.makedirs("out/stills", exist_ok=True)
 
           tiles = []
-          for s in shots:
-              mid_sec = (s["startSec"] + s["endSec"]) / 2.0
+          for idx, s in enumerate(shots):
+              mid_sec = (float(s["startSec"]) + float(s["endSec"])) / 2.0
               frame_num = max(0, int(round(mid_sec * 30)))
-              img_path = f"out/stills/shot_{s['id']:03d}.png"
+              img_path = f"out/stills/shot_{idx + 1:03d}.png"
+              sid_label = str(s.get("id", idx + 1))
               subprocess.run([
                   "npx", "remotion", "still", "src/index.ts", "Main", img_path,
                   f"--frame={frame_num}", "--width=360", "--height=450"
               ], check=True)
-              tiles.append((s["id"], s["startSec"], s["endSec"], img_path))
+              tiles.append((sid_label, float(s["startSec"]), float(s["endSec"]), img_path))
 
           cols, rows = 4, 3
           per_page = cols * rows
