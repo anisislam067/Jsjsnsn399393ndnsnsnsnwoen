@@ -1,0 +1,194 @@
+name: Build Master charSvgData.ts (62 Characters)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'characters_all.zip'
+
+permissions:
+  contents: write
+
+jobs:
+  build-master-characters:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Check characters_all.zip Exists
+        run: |
+          if [ ! -f "characters_all.zip" ]; then
+            echo "❌ রিপোজিটরির রুটে characters_all.zip পাওয়া যায়নি!"
+            echo "আপনার Google Drive 'Character svg' ফোল্ডারের সব .json ফাইল জিপ করে characters_all.zip নামে রিপোজিটরির রুটে আপলোড করুন।"
+            exit 1
+          fi
+
+      - name: Extract & Convert All Characters to template/src/charSvgData.ts
+        run: |
+          rm -rf _chars_tmp
+          mkdir -p _chars_tmp template/src
+          unzip -o characters_all.zip -d _chars_tmp
+
+          python3 - << 'EOF'
+          import glob, json, os, re
+
+          def strip_bg_group(svg_str, group_id):
+              pat = re.compile(rf'<g\s+[^>]*id="{group_id}"[^>]*>')
+              m = pat.search(svg_str)
+              if not m:
+                  return svg_str
+              start = m.start()
+              pos = m.end()
+              depth = 1
+              tag_re = re.compile(r'<(/?)g\b[^>]*?(/?)>')
+              while depth > 0:
+                  tm = tag_re.search(svg_str, pos)
+                  if not tm:
+                      break
+                  if tm.group(1) == '/':
+                      depth -= 1
+                  elif tm.group(2) != '/':
+                      depth += 1
+                  pos = tm.end()
+              return svg_str[:start] + svg_str[pos:]
+
+          def clean_svg(svg_str):
+              s = strip_bg_group(svg_str, "scene-bg")
+              s = strip_bg_group(s, "bg-layer")
+              # Replace flat grey forehead rectangle with soft vertical linearGradient
+              if 'id="gloomy-forehead-overlay"' in s and 'fill="#475569"' in s:
+                  grad = (
+                      '<linearGradient id="gloomy-forehead-grad" x1="0%" y1="0%" x2="0%" y2="100%">'
+                      '<stop offset="0%" stop-color="#384966" stop-opacity="0.34" />'
+                      '<stop offset="56%" stop-color="#4c5d7a" stop-opacity="0.16" />'
+                      '<stop offset="100%" stop-color="#4c5d7a" stop-opacity="0" />'
+                      '</linearGradient>'
+                  )
+                  if "<defs>" in s:
+                      s = s.replace("<defs>", "<defs>" + grad, 1)
+                  s = re.sub(
+                      r'id="gloomy-forehead-overlay"([^>]*)fill="#475569"([^>]*)opacity="0\.22"',
+                      r'id="gloomy-forehead-overlay"\1fill="url(#gloomy-forehead-grad)"\2',
+                      s
+                  )
+              return s
+
+          def detect_metrics(svg_str, width, height):
+              center_x = round(width / 2)
+              # Detect feetY from scale-anchor or standing-legs shoe rect
+              feet_y = height - 52
+              m_anchor = re.search(r'id="scale-anchor"[^>]*transform="translate\(\s*[\d.]+\s*,\s*([\d.]+)\s*\)', svg_str)
+              if m_anchor:
+                  feet_y = int(round(float(m_anchor.group(1))))
+              else:
+                  m_shoe = re.search(r'id="standing-legs"[\s\S]{0,600}?<rect[^>]*y="([\d.]+)"[^>]*height="([\d.]+)"', svg_str)
+                  if m_shoe:
+                      feet_y = int(round(float(m_shoe.group(1)) + float(m_shoe.group(2))))
+
+              # Detect headTopY from clip-face or scale factor
+              head_top_y = 54
+              m_scale = re.search(r'id="scale-anchor"[^>]*scale\(\s*([\d.]+)\s*\)', svg_str)
+              scale_val = float(m_scale.group(1)) if m_scale else 1.0
+              m_face = re.search(r'id="clip-face"[^>]*><path[^>]*d="M\s*[\d.]+\s+([\d.]+)', svg_str)
+              if m_face:
+                  face_y = float(m_face.group(1))
+                  raw_top = max(46, face_y - 68)
+                  head_top_y = int(round(feet_y - (feet_y - raw_top) * scale_val))
+              return center_x, feet_y, head_top_y
+
+          json_files = sorted(glob.glob("_chars_tmp/**/*.json", recursive=True))
+          chars = {}
+          skipped = []
+
+          for path in json_files:
+              if os.path.basename(path).startswith("._") or "__MACOSX" in path:
+                  continue
+              try:
+                  with open(path, "r", encoding="utf-8") as f:
+                      data = json.load(f)
+              except Exception as e:
+                  skipped.append((path, str(e)))
+                  continue
+
+              # Support both single-character JSON and multi-character dict JSON
+              items = []
+              if isinstance(data, dict) and "svg" in data:
+                  items.append(data)
+              elif isinstance(data, dict):
+                  for k, v in data.items():
+                      if isinstance(v, dict) and "svg" in v:
+                          items.append(v)
+
+              for item in items:
+                  cid = str(item.get("name") or os.path.splitext(os.path.basename(path))[0]).strip()
+                  raw_svg = item.get("svg", "")
+                  if not cid or not raw_svg:
+                      continue
+                  cleaned = clean_svg(raw_svg)
+                  w = int(item.get("width") or 400)
+                  h = int(item.get("height") or 500)
+                  vb = str(item.get("viewBox") or f"0 0 {w} {h}")
+                  cx, fy, hty = detect_metrics(cleaned, w, h)
+                  chars[cid] = {
+                      "name": cid,
+                      "character_name": str(item.get("character_name") or cid),
+                      "viewBox": vb,
+                      "width": w,
+                      "height": h,
+                      "feetY": fy,
+                      "headTopY": hty,
+                      "centerX": cx,
+                      "svg": cleaned
+                  }
+
+          if not chars:
+              raise RuntimeError("❌ কোনো বৈধ ক্যারেক্টার JSON ফাইল পাওয়া যায়নি!")
+
+          ts_out = (
+              "export interface CharRigMeta {\n"
+              "  name: string;\n"
+              "  character_name: string;\n"
+              "  viewBox: string;\n"
+              "  width: number;\n"
+              "  height: number;\n"
+              "  feetY: number;\n"
+              "  headTopY: number;\n"
+              "  centerX: number;\n"
+              "  svg: string;\n"
+              "}\n\n"
+              "// Auto-generated Master Character Library (" + str(len(chars)) + " characters)\n"
+              "export const CHAR_SVG_DATA: Record<string, CharRigMeta> = "
+              + json.dumps(chars, ensure_ascii=False, indent=2)
+              + ";\n"
+          )
+
+          with open("template/src/charSvgData.ts", "w", encoding="utf-8") as f:
+              f.write(ts_out)
+
+          print(f"✅ Successfully built template/src/charSvgData.ts with {len(chars)} characters!")
+          print("Character IDs:", ", ".join(sorted(chars.keys())))
+          if skipped:
+              print("⚠️ Skipped files:", skipped)
+          EOF
+
+          rm -rf _chars_tmp characters_all.zip
+
+      - name: Commit & Push Master charSvgData.ts
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add template/src/charSvgData.ts
+          git add -u characters_all.zip || true
+          if git diff --staged --quiet; then
+            echo "ℹ️ কোনো নতুন পরিবর্তন নেই।"
+          else
+            git commit -m "Build master template/src/charSvgData.ts with all characters"
+            git push
+            echo "✅ রিপোজিটরিতে মাস্টার charSvgData.ts সেভ ও পুশ সম্পন্ন হয়েছে!"
+          fi
