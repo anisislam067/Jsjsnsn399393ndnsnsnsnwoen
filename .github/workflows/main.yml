@@ -6,12 +6,15 @@ on:
       mode:
         description: 'রেন্ডার মোড সিলেক্ট করুন'
         required: true
-        default: 'draft'
+        default: 'grid'
         type: choice
         options:
           - grid
           - draft
           - full
+
+permissions:
+  contents: write
 
 jobs:
   render:
@@ -27,7 +30,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install system dependencies (Chrome/FFmpeg/Pillow)
+      - name: Install system dependencies (FFmpeg/Pillow)
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg unzip python3-pil
@@ -36,6 +39,7 @@ jobs:
         id: unzip
         run: |
           ZIP_FILE=$(ls -t *.zip | head -n 1)
+          echo "zip_name=$ZIP_FILE" >> $GITHUB_OUTPUT
           echo "Found ZIP: $ZIP_FILE"
           unzip -o "$ZIP_FILE" -d work_proj
           PROJ_DIR=$(find work_proj -maxdepth 2 -name "package.json" -exec dirname {} \; | head -n 1)
@@ -46,14 +50,14 @@ jobs:
         working-directory: ${{ steps.unzip.outputs.proj_dir }}
         run: npm install
 
-      - name: Render Still Grid (grid mode)
+      - name: Render All Shots to Landscape PDF (2 shots per page)
         if: ${{ github.event.inputs.mode == 'grid' }}
         working-directory: ${{ steps.unzip.outputs.proj_dir }}
         run: |
           mkdir -p out/stills
           python3 - << 'EOF'
           import re, json, subprocess, os
-          from PIL import Image, ImageDraw
+          from PIL import Image, ImageDraw, ImageFont
 
           raw = open("src/fullData.ts", encoding="utf-8").read()
           m = re.search(r"export const SHOTS_FULL[^=]*=\s*(\[.*\]);", raw, re.S)
@@ -66,27 +70,47 @@ jobs:
               frame = int(round(mid_sec * fps))
               out_path = f"out/stills/{sh['id']}_f{frame}.png"
               subprocess.run(
-                  ["npx", "remotion", "still", "src/index.ts", "Main", out_path, f"--frame={frame}", "--scale=0.5"],
+                  ["npx", "remotion", "still", "src/index.ts", "Main", out_path, f"--frame={frame}", "--scale=0.75"],
                   check=True
               )
-              stills.append((sh["id"], out_path))
+              label = f"{sh['id']}  ({sh['startSec']:.2f}s - {sh['endSec']:.2f}s)  |  f{frame}"
+              stills.append((label, out_path))
 
-          # 4x3 Contact Sheet Grids
-          cols, rows = 4, 3
-          per_page = cols * rows
-          tw, th = 270, 338
-          for page in range(0, len(stills), per_page):
-              chunk = stills[page:page + per_page]
-              grid = Image.new("RGB", (cols * tw, rows * th), (28, 19, 12))
-              draw = ImageDraw.Draw(grid)
-              for idx, (sid, path) in enumerate(chunk):
-                  im = Image.open(path).resize((tw, th))
-                  x = (idx % cols) * tw
-                  y = (idx // cols) * th
-                  grid.paste(im, (x, y))
-                  draw.rectangle([x + 6, y + 6, x + 70, y + 32], fill=(28, 19, 12))
-                  draw.text((x + 14, y + 12), sid, fill=(244, 199, 107))
-              grid.save(f"out/grid_page_{page // per_page + 1}.png")
+          # Landscape A4 @ 150 DPI (1754 x 1240), 2 shots per page side-by-side
+          PW, PH = 1754, 1240
+          MARGIN = 40
+          GAP = 40
+          HEADER_H = 64
+          SLOT_W = (PW - MARGIN * 2 - GAP) // 2   # 817px
+          SLOT_H = PH - MARGIN * 2 - HEADER_H     # 1096px
+          IMG_W = 816
+          IMG_H = 1020  # 4:5 aspect ratio
+
+          try:
+              font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 26)
+          except Exception:
+              font = ImageFont.load_default()
+
+          pages = []
+          for i in range(0, len(stills), 2):
+              chunk = stills[i:i + 2]
+              page = Image.new("RGB", (PW, PH), (28, 19, 12))
+              draw = ImageDraw.Draw(page)
+              for col, (label, path) in enumerate(chunk):
+                  x0 = MARGIN + col * (SLOT_W + GAP)
+                  y0 = MARGIN
+                  # Header bar
+                  draw.rounded_rectangle([x0, y0, x0 + IMG_W, y0 + 50], radius=10, fill=(52, 35, 22))
+                  draw.text((x0 + 18, y0 + 11), label, fill=(244, 199, 107), font=font)
+                  # Shot image
+                  im = Image.open(path).convert("RGB").resize((IMG_W, IMG_H), Image.Resampling.LANCZOS)
+                  page.paste(im, (x0, y0 + HEADER_H))
+              pages.append(page)
+
+          pdf_path = "out/storyboard_shots.pdf"
+          if pages:
+              pages[0].save(pdf_path, "PDF", resolution=150.0, save_all=True, append_images=pages[1:])
+              print(f"PDF generated: {pdf_path} ({len(pages)} pages for {len(stills)} shots)")
           EOF
 
       - name: Render Draft Video (draft mode)
@@ -99,9 +123,13 @@ jobs:
         working-directory: ${{ steps.unzip.outputs.proj_dir }}
         run: npm run render
 
-      - name: Upload Output Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: remotion-${{ github.event.inputs.mode }}-run-${{ github.run_number }}
-          path: ${{ steps.unzip.outputs.proj_dir }}/out/
-          retention-days: 7
+      - name: Upload Output to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          FILES=(${{ steps.unzip.outputs.proj_dir }}/out/*.pdf ${{ steps.unzip.outputs.proj_dir }}/out/*.mp4)
+          TAG="${{ github.event.inputs.mode }}-run-${{ github.run_number }}"
+          gh release create "$TAG" "${FILES[@]}" \
+            --title "Remotion ${{ github.event.inputs.mode }} (Run #${{ github.run_number }})" \
+            --notes "Source ZIP: ${{ steps.unzip.outputs.zip_name }}"
