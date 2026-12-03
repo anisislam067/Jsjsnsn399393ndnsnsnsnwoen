@@ -133,7 +133,7 @@ jobs:
               img_path = f"out/stills/shot_{idx + 1:03d}.png"
               sid_label = str(s.get("id", idx + 1))
               subprocess.run([
-                  "npx", "remotion", "still", "src/index.ts", "Main", img_path,
+                  "npx", "remotion", "still", "src/index.ts", "FullVideo", img_path,
                   f"--frame={frame_num}", "--width=540", "--height=675"
               ], check=True)
               tiles.append((sid_label, float(s["startSec"]), float(s["endSec"]), img_path))
