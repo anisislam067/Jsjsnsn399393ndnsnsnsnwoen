@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'রেন্ডার মোড সিলেক্ট করুন'
+        description: 'Render Mode (grid = স্টিল গ্রিড, draft = ফাস্ট ড্রাফট, full = ফুল HD)'
         required: true
         default: 'grid'
         type: choice
@@ -12,17 +12,17 @@ on:
           - grid
           - draft
           - full
-
-permissions:
-  contents: write
+      zip_file:
+        description: 'নির্দিষ্ট ZIP ফাইলের নাম (খালি রাখলে সবচেয়ে নতুন স্টোরি ZIP অটোমেটিক নেবে)'
+        required: false
+        default: ''
+        type: string
 
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Setup Node.js
@@ -30,106 +30,148 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install system dependencies (FFmpeg/Pillow)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg unzip python3-pil
+      - name: Setup Python (For Grid Mode)
+        if: ${{ github.event.inputs.mode == 'grid' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
 
-      - name: Unzip newest project ZIP
+      - name: Find & Unzip Latest Story ZIP
         id: unzip
         run: |
-          ZIP_FILE=$(ls -t *.zip | head -n 1)
-          echo "zip_name=$ZIP_FILE" >> $GITHUB_OUTPUT
-          echo "Found ZIP: $ZIP_FILE"
-          unzip -o "$ZIP_FILE" -d work_proj
-          PROJ_DIR=$(find work_proj -maxdepth 2 -name "package.json" -exec dirname {} \; | head -n 1)
-          echo "proj_dir=$PROJ_DIR" >> $GITHUB_OUTPUT
-          echo "Project directory: $PROJ_DIR"
+          ZIP_FILE="${{ github.event.inputs.zip_file }}"
+          if [ -z "$ZIP_FILE" ]; then
+            # shared_assets_and_template.zip বাদ দিয়ে সবচেয়ে নতুন স্টোরি ZIP বেছে নেওয়া
+            ZIP_FILE=$(ls -t *.zip 2>/dev/null | grep -v '^shared_assets_and_template\.zip$' | head -n 1 || true)
+          fi
 
-      - name: Install npm dependencies
-        working-directory: ${{ steps.unzip.outputs.proj_dir }}
+          if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
+            echo "❌ কোনো স্টোরি ZIP ফাইল পাওয়া যায়নি!"
+            exit 1
+          fi
+
+          echo "✅ Selected ZIP: $ZIP_FILE"
+          rm -rf _build
+          mkdir -p _build
+          unzip -o "$ZIP_FILE" -d _build
+
+          PROJECT_DIR=$(find _build -maxdepth 2 -type d -name "src" | head -n 1 | xargs dirname)
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "❌ আনজিপ করা ফাইলের ভেতর src/ ফোল্ডার পাওয়া যায়নি!"
+            exit 1
+          fi
+
+          echo "project_dir=$PROJECT_DIR" >> $GITHUB_OUTPUT
+          echo "✅ Detected Project Dir: $PROJECT_DIR"
+
+      - name: Inject Shared Assets & Template Boilerplate
+        run: |
+          PROJECT_DIR="${{ steps.unzip.outputs.project_dir }}"
+          mkdir -p "$PROJECT_DIR/public/sfx" "$PROJECT_DIR/src" "$PROJECT_DIR/out"
+
+          # ১. টেমপ্লেট বয়লারপ্লেট কপি (শুধু যেগুলো ZIP-এ নেই, সেগুলো বসবে; কাস্টম ফাইল ওভাররাইট হবে না)
+          if [ -d "./template" ]; then
+            cp -rn ./template/. "$PROJECT_DIR/"
+            echo "✅ Missing template files injected."
+          fi
+
+          # ২. অরিজিনাল ফন্ট, ওয়াটারমার্ক, BGM ও SFX ইনজেক্ট করা
+          if [ -d "./shared_assets" ]; then
+            [ -f "./shared_assets/Li Kaium Simanto Unicode.ttf" ] && cp -f "./shared_assets/Li Kaium Simanto Unicode.ttf" "$PROJECT_DIR/public/"
+            [ -f "./shared_assets/watermark-sfa.png" ] && cp -f "./shared_assets/watermark-sfa.png" "$PROJECT_DIR/public/"
+            [ -f "./shared_assets/watermark-sfa-only.png" ] && cp -f "./shared_assets/watermark-sfa-only.png" "$PROJECT_DIR/public/"
+
+            if [ -f "./shared_assets/bgm.mp3" ]; then
+              cp -f "./shared_assets/bgm.mp3" "$PROJECT_DIR/public/bgm.mp3"
+              sed -i "s/bgm\.wav/bgm.mp3/g" "$PROJECT_DIR/src/FullVideo.tsx" 2>/dev/null || true
+            elif [ -f "./shared_assets/bgm.wav" ]; then
+              cp -f "./shared_assets/bgm.wav" "$PROJECT_DIR/public/bgm.wav"
+              sed -i "s/bgm\.mp3/bgm.wav/g" "$PROJECT_DIR/src/FullVideo.tsx" 2>/dev/null || true
+            fi
+
+            if [ -d "./shared_assets/sfx" ]; then
+              cp -rn ./shared_assets/sfx/. "$PROJECT_DIR/public/sfx/" 2>/dev/null || true
+            fi
+            echo "✅ Original shared_assets injected into $PROJECT_DIR/public/"
+          fi
+
+      - name: Install Dependencies
+        working-directory: ${{ steps.unzip.outputs.project_dir }}
         run: npm install
 
-      - name: Render All Shots to Landscape PDF (2 shots per page)
+      - name: Render Still Contact Sheet Grid (Grid Mode)
         if: ${{ github.event.inputs.mode == 'grid' }}
-        working-directory: ${{ steps.unzip.outputs.proj_dir }}
+        working-directory: ${{ steps.unzip.outputs.project_dir }}
         run: |
-          mkdir -p out/stills
+          pip install pillow
           python3 - << 'EOF'
-          import re, json, subprocess, os
-          from PIL import Image, ImageDraw, ImageFont
+          import json, math, os, re, subprocess
+          from PIL import Image, ImageDraw
 
-          raw = open("src/fullData.ts", encoding="utf-8").read()
-          m = re.search(r"export const SHOTS_FULL[^=]*=\s*(\[.*\]);", raw, re.S)
+          with open("src/fullData.ts", "r", encoding="utf-8") as f:
+              txt = f.read()
+
+          m = re.search(r"export const SHOTS_FULL:\s*FullShot\[\]\s*=\s*(\[[\s\S]*\]);", txt)
+          if not m:
+              raise RuntimeError("SHOTS_FULL JSON পাওয়া যায়নি!")
           shots = json.loads(m.group(1))
-          fps = 30
+          os.makedirs("out/stills", exist_ok=True)
 
-          stills = []
-          for sh in shots:
-              mid_sec = (sh["startSec"] + sh["endSec"]) / 2.0
-              frame = int(round(mid_sec * fps))
-              out_path = f"out/stills/{sh['id']}_f{frame}.png"
-              subprocess.run(
-                  ["npx", "remotion", "still", "src/index.ts", "Main", out_path, f"--frame={frame}", "--scale=0.75"],
-                  check=True
-              )
-              label = f"{sh['id']}  ({sh['startSec']:.2f}s - {sh['endSec']:.2f}s)  |  f{frame}"
-              stills.append((label, out_path))
+          tiles = []
+          for s in shots:
+              mid_sec = (s["startSec"] + s["endSec"]) / 2.0
+              frame_num = max(0, int(round(mid_sec * 30)))
+              img_path = f"out/stills/shot_{s['id']:03d}.png"
+              subprocess.run([
+                  "npx", "remotion", "still", "src/index.ts", "Main", img_path,
+                  f"--frame={frame_num}", "--width=360", "--height=450"
+              ], check=True)
+              tiles.append((s["id"], s["startSec"], s["endSec"], img_path))
 
-          # Landscape A4 @ 150 DPI (1754 x 1240), 2 shots per page side-by-side
-          PW, PH = 1754, 1240
-          MARGIN = 40
-          GAP = 40
-          HEADER_H = 64
-          SLOT_W = (PW - MARGIN * 2 - GAP) // 2   # 817px
-          SLOT_H = PH - MARGIN * 2 - HEADER_H     # 1096px
-          IMG_W = 816
-          IMG_H = 1020  # 4:5 aspect ratio
-
-          try:
-              font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 26)
-          except Exception:
-              font = ImageFont.load_default()
-
+          cols, rows = 4, 3
+          per_page = cols * rows
+          tw, th, pad, header_h = 360, 450, 16, 36
           pages = []
-          for i in range(0, len(stills), 2):
-              chunk = stills[i:i + 2]
-              page = Image.new("RGB", (PW, PH), (28, 19, 12))
-              draw = ImageDraw.Draw(page)
-              for col, (label, path) in enumerate(chunk):
-                  x0 = MARGIN + col * (SLOT_W + GAP)
-                  y0 = MARGIN
-                  # Header bar
-                  draw.rounded_rectangle([x0, y0, x0 + IMG_W, y0 + 50], radius=10, fill=(52, 35, 22))
-                  draw.text((x0 + 18, y0 + 11), label, fill=(244, 199, 107), font=font)
-                  # Shot image
-                  im = Image.open(path).convert("RGB").resize((IMG_W, IMG_H), Image.Resampling.LANCZOS)
-                  page.paste(im, (x0, y0 + HEADER_H))
-              pages.append(page)
 
-          pdf_path = "out/storyboard_shots.pdf"
+          for p in range(math.ceil(len(tiles) / per_page)):
+              chunk = tiles[p * per_page : (p + 1) * per_page]
+              cw = cols * tw + (cols + 1) * pad
+              ch = rows * (th + header_h) + (rows + 1) * pad
+              sheet = Image.new("RGB", (cw, ch), (36, 24, 17))
+              draw = ImageDraw.Draw(sheet)
+              for idx, (sid, st, en, path) in enumerate(chunk):
+                  r, c = divmod(idx, cols)
+                  x = pad + c * (tw + pad)
+                  y = pad + r * (th + header_h + pad)
+                  draw.rectangle([x, y, x + tw, y + header_h], fill=(58, 38, 27))
+                  draw.text((x + 10, y + 10), f"Shot #{sid}  ({st:.2f}s - {en:.2f}s)", fill=(250, 243, 227))
+                  im = Image.open(path).convert("RGB").resize((tw, th))
+                  sheet.paste(im, (x, y + header_h))
+              page_png = f"out/grid_page_{p+1:02d}.png"
+              sheet.save(page_png)
+              pages.append(sheet)
+
           if pages:
-              pages[0].save(pdf_path, "PDF", resolution=150.0, save_all=True, append_images=pages[1:])
-              print(f"PDF generated: {pdf_path} ({len(pages)} pages for {len(stills)} shots)")
+              pages[0].save("out/contact_sheet_grid.pdf", save_all=True, append_images=pages[1:])
+          print(f"✅ Grid ready: {len(tiles)} shots across {len(pages)} page(s).")
           EOF
 
-      - name: Render Draft Video (draft mode)
+      - name: Render Draft Video (Draft Mode)
         if: ${{ github.event.inputs.mode == 'draft' }}
-        working-directory: ${{ steps.unzip.outputs.proj_dir }}
+        working-directory: ${{ steps.unzip.outputs.project_dir }}
         run: npm run render-draft
 
-      - name: Render Full HD Video (full mode)
+      - name: Render Full HD Video (Full Mode)
         if: ${{ github.event.inputs.mode == 'full' }}
-        working-directory: ${{ steps.unzip.outputs.proj_dir }}
+        working-directory: ${{ steps.unzip.outputs.project_dir }}
         run: npm run render
 
-      - name: Upload Output to GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          shopt -s nullglob
-          FILES=(${{ steps.unzip.outputs.proj_dir }}/out/*.pdf ${{ steps.unzip.outputs.proj_dir }}/out/*.mp4)
-          TAG="${{ github.event.inputs.mode }}-run-${{ github.run_number }}"
-          gh release create "$TAG" "${FILES[@]}" \
-            --title "Remotion ${{ github.event.inputs.mode }} (Run #${{ github.run_number }})" \
-            --notes "Source ZIP: ${{ steps.unzip.outputs.zip_name }}"
+      - name: Upload Render Output
+        uses: actions/upload-artifact@v4
+        with:
+          name: remotion-${{ github.event.inputs.mode }}-output
+          path: |
+            ${{ steps.unzip.outputs.project_dir }}/out/*.mp4
+            ${{ steps.unzip.outputs.project_dir }}/out/grid_page_*.png
+            ${{ steps.unzip.outputs.project_dir }}/out/contact_sheet_grid.pdf
+          retention-days: 7
