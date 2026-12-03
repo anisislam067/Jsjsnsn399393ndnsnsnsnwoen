@@ -1,10 +1,10 @@
-name: Render Remotion Video
+name: Render Sepia Remotion Video
 
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Render Mode (grid = স্টিল গ্রিড, draft = ফাস্ট ড্রাফট, full = ফুল HD)'
+        description: 'রেন্ডার মোড সিলেক্ট করুন (grid / draft / full)'
         required: true
         default: 'grid'
         type: choice
@@ -13,7 +13,7 @@ on:
           - draft
           - full
       zip_file:
-        description: 'নির্দিষ্ট ZIP ফাইলের নাম (খালি রাখলে সবচেয়ে নতুন স্টোরি ZIP অটোমেটিক নেবে)'
+        description: 'নির্দিষ্ট ZIP ফাইলের নাম (ফাঁকা রাখলে সবচেয়ে নতুন .zip নিবে)'
         required: false
         default: ''
         type: string
@@ -27,29 +27,23 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Setup Python (For Grid Mode)
-        if: ${{ github.event.inputs.mode == 'grid' }}
+      - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
       - name: Find & Unzip Latest Story ZIP
-        id: unzip
         run: |
-          ZIP_FILE="${{ github.event.inputs.zip_file }}"
-          if [ -z "$ZIP_FILE" ]; then
-            # গিট হিস্ট্রি দেখে সবচেয়ে শেষে আপলোড/কমিট করা স্টোরি ZIP অটোমেটিক বেছে নেওয়া
-            ZIP_FILE=$(git log --diff-filter=AM --name-only --pretty=format: -- '*.zip' \
-              | grep -Ev '^(shared_assets_and_template|characters_all)\.zip$|^$' \
-              | while IFS= read -r f; do [ -f "$f" ] && echo "$f" && break; done)
+          if [ -n "${{ github.event.inputs.zip_file }}" ]; then
+            ZIP_FILE="${{ github.event.inputs.zip_file }}"
+          else
+            ZIP_FILE=$(ls -t *.zip 2>/dev/null | grep -v '^repo_update' | head -n 1 || true)
           fi
 
           if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
@@ -60,132 +54,180 @@ jobs:
           echo "✅ Selected ZIP: $ZIP_FILE"
           rm -rf _build
           mkdir -p _build
-          unzip -o "$ZIP_FILE" -d _build
+          unzip -q -o "$ZIP_FILE" -d _build
 
-          PROJECT_DIR=$(find _build -maxdepth 2 -type d -name "src" | head -n 1 | xargs dirname)
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "❌ আনজিপ করা ফাইলের ভেতর src/ ফোল্ডার পাওয়া যায়নি!"
-            exit 1
+          FIRST_DIR=$(find _build -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          if [ -n "$FIRST_DIR" ]; then
+            PROJECT_DIR="$FIRST_DIR"
+            PROJECT_NAME=$(basename "$FIRST_DIR")
+          else
+            PROJECT_DIR="_build"
+            PROJECT_NAME=$(basename "$ZIP_FILE" .zip)
           fi
 
-          PROJECT_NAME=$(basename "$PROJECT_DIR")
-          echo "project_dir=$PROJECT_DIR" >> $GITHUB_OUTPUT
-          echo "project_name=$PROJECT_NAME" >> $GITHUB_OUTPUT
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          echo "PROJECT_NAME=$PROJECT_NAME" >> $GITHUB_ENV
           echo "✅ Detected Project Dir: $PROJECT_DIR ($PROJECT_NAME)"
 
-      - name: Inject Shared Assets & Template Boilerplate
+      - name: Inject Template Boilerplate & Shared Assets
         run: |
-          PROJECT_DIR="${{ steps.unzip.outputs.project_dir }}"
-          mkdir -p "$PROJECT_DIR/public/sfx" "$PROJECT_DIR/src" "$PROJECT_DIR/out"
+          mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public"
 
-          # ১. টেমপ্লেট বয়লারপ্লেট ও ৬২-ক্যারেক্টার মাস্টার charSvgData.ts কপি (কাস্টম ফাইল ওভাররাইট হবে না)
-          if [ -d "./template" ]; then
-            cp -rn ./template/. "$PROJECT_DIR/"
-            echo "✅ Missing template & master character files injected."
+          if [ -d "template" ]; then
+            rsync -a --ignore-existing template/ "$PROJECT_DIR/"
+            echo "✅ Missing template & 62-character master files injected."
           fi
 
-          # ২. অরিজিনাল ফন্ট, ওয়াটারমার্ক, BGM ও SFX ইনজেক্ট করা
-          if [ -d "./shared_assets" ]; then
-            [ -f "./shared_assets/Li Kaium Simanto Unicode.ttf" ] && cp -f "./shared_assets/Li Kaium Simanto Unicode.ttf" "$PROJECT_DIR/public/"
-            [ -f "./shared_assets/watermark-sfa.png" ] && cp -f "./shared_assets/watermark-sfa.png" "$PROJECT_DIR/public/"
-            [ -f "./shared_assets/watermark-sfa-only.png" ] && cp -f "./shared_assets/watermark-sfa-only.png" "$PROJECT_DIR/public/"
-
-            if [ -f "./shared_assets/bgm.mp3" ]; then
-              cp -f "./shared_assets/bgm.mp3" "$PROJECT_DIR/public/bgm.mp3"
-              sed -i "s/bgm\.wav/bgm.mp3/g" "$PROJECT_DIR/src/FullVideo.tsx" 2>/dev/null || true
-            elif [ -f "./shared_assets/bgm.wav" ]; then
-              cp -f "./shared_assets/bgm.wav" "$PROJECT_DIR/public/bgm.wav"
-              sed -i "s/bgm\.mp3/bgm.wav/g" "$PROJECT_DIR/src/FullVideo.tsx" 2>/dev/null || true
-            fi
-
-            if [ -d "./shared_assets/sfx" ]; then
-              cp -rn ./shared_assets/sfx/. "$PROJECT_DIR/public/sfx/" 2>/dev/null || true
-            fi
+          if [ -d "shared_assets" ]; then
+            rsync -a --ignore-existing shared_assets/ "$PROJECT_DIR/public/"
             echo "✅ Original shared_assets injected into $PROJECT_DIR/public/"
           fi
 
+      - name: Detect Video Resolution & Composition ID
+        run: |
+          python3 - << 'EOF'
+          import os, re
+
+          root_path = os.path.join(os.environ["PROJECT_DIR"], "src", "Root.tsx")
+          src = open(root_path, encoding="utf-8").read() if os.path.exists(root_path) else ""
+
+          m_w = re.search(r"width\s*=\s*\{\s*(\d+)\s*\}", src)
+          m_h = re.search(r"height\s*=\s*\{\s*(\d+)\s*\}", src)
+          full_w = int(m_w.group(1)) if m_w else 1080
+          full_h = int(m_h.group(1)) if m_h else 1350
+
+          # Ensure H264-safe even dimensions for full, draft, and grid
+          full_w = full_w - (full_w % 2)
+          full_h = full_h - (full_h % 2)
+          half_w = (full_w // 2) - ((full_w // 2) % 2)
+          half_h = (full_h // 2) - ((full_h // 2) % 2)
+
+          comp_id = "Main" if 'id="Main"' in src or "id='Main'" in src else "FullVideo"
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"FULL_W={full_w}\n")
+              env.write(f"FULL_H={full_h}\n")
+              env.write(f"HALF_W={half_w}\n")
+              env.write(f"HALF_H={half_h}\n")
+              env.write(f"COMP_ID={comp_id}\n")
+
+          print(f"✅ Composition: {comp_id} | Full: {full_w}x{full_h} | Draft/Grid: {half_w}x{half_h}")
+          EOF
+
       - name: Install Dependencies
-        working-directory: ${{ steps.unzip.outputs.project_dir }}
-        run: npm install
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          npm install --no-audit --no-fund
+          npx remotion browser ensure
 
       - name: Render Still Contact Sheet Grid (Grid Mode)
         if: ${{ github.event.inputs.mode == 'grid' }}
-        working-directory: ${{ steps.unzip.outputs.project_dir }}
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          pip install pillow
+          pip install -q pillow
+          mkdir -p out/stills
+
           python3 - << 'EOF'
-          import json, math, os, re, subprocess
-          from PIL import Image, ImageDraw
+          import os, re, json, math, subprocess
+          from PIL import Image, ImageDraw, ImageFont
 
-          with open("src/fullData.ts", "r", encoding="utf-8") as f:
-              txt = f.read()
+          comp_id = os.environ["COMP_ID"]
+          half_w = int(os.environ["HALF_W"])
+          half_h = int(os.environ["HALF_H"])
 
-          m = re.search(r"export const SHOTS_FULL:\s*FullShot\[\]\s*=\s*(\[[\s\S]*\]);", txt)
+          fd = open("src/fullData.ts", encoding="utf-8").read()
+          m = re.search(r"export const SHOTS_FULL[^=]*=\s*(\[.*\]);", fd, re.DOTALL)
           if not m:
-              raise RuntimeError("SHOTS_FULL JSON পাওয়া যায়নি!")
+              raise RuntimeError("SHOTS_FULL array not found in src/fullData.ts")
+
           shots = json.loads(m.group(1))
-          os.makedirs("out/stills", exist_ok=True)
+          print(f"Total shots to render: {len(shots)}")
 
-          tiles = []
-          for idx, s in enumerate(shots):
-              mid_sec = (float(s["startSec"]) + float(s["endSec"])) / 2.0
-              frame_num = max(0, int(round(mid_sec * 30)))
-              img_path = f"out/stills/shot_{idx + 1:03d}.png"
-              sid_label = str(s.get("id", idx + 1))
-              subprocess.run([
-                  "npx", "remotion", "still", "src/index.ts", "Main", img_path,
-                  f"--frame={frame_num}", "--width=540", "--height=675"
-              ], check=True)
-              tiles.append((sid_label, float(s["startSec"]), float(s["endSec"]), img_path))
+          rendered = []
+          for idx, s in enumerate(shots, start=1):
+              start_sec = float(s["startSec"])
+              end_sec = float(s["endSec"])
+              mid_frame = max(0, int(round(((start_sec + end_sec) / 2.0) * 30)))
+              out_png = f"out/stills/shot_{idx:03d}.png"
+              cmd = [
+                  "npx", "remotion", "still", "src/index.ts", comp_id, out_png,
+                  f"--frame={mid_frame}", f"--width={half_w}", f"--height={half_h}"
+              ]
+              subprocess.run(cmd, check=True)
+              rendered.append((idx, start_sec, end_sec, out_png))
 
-          # Landscape page with 2 shots side-by-side (1 row x 2 cols)
-          cols, rows = 2, 1
-          per_page = cols * rows
-          tw, th, pad, header_h = 540, 675, 24, 44
-          cw = cols * tw + (cols + 1) * pad
-          ch = rows * (th + header_h) + (rows + 1) * pad
+          # Build 2-shots-per-page landscape PDF
+          pad = 28
+          header_h = 42
+          footer_h = 30
+          page_w = half_w * 2 + pad * 3
+          page_h = half_h + header_h + footer_h + pad * 2
+          total_pages = math.ceil(len(rendered) / 2)
+
+          try:
+              font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 18)
+          except Exception:
+              font = ImageFont.load_default()
+
           pages = []
+          for p_idx in range(total_pages):
+              canvas = Image.new("RGB", (page_w, page_h), (42, 28, 19))
+              draw = ImageDraw.Draw(canvas)
+              pair = rendered[p_idx * 2 : p_idx * 2 + 2]
+              for col, (sid, st, en, png_path) in enumerate(pair):
+                  x0 = pad + col * (half_w + pad)
+                  y0 = pad + header_h
+                  draw.text((x0, pad + 10), f"Shot #{sid}  ({st:.2f}s - {en:.2f}s)", fill=(245, 232, 206), font=font)
+                  img = Image.open(png_path).convert("RGB")
+                  canvas.paste(img, (x0, y0))
+              draw.text((page_w - 130, page_h - footer_h + 4), f"Page {p_idx + 1}/{total_pages}", fill=(210, 192, 165), font=font)
+              pages.append(canvas)
 
-          total_pages = math.ceil(len(tiles) / per_page)
-          for p in range(total_pages):
-              chunk = tiles[p * per_page : (p + 1) * per_page]
-              sheet = Image.new("RGB", (cw, ch), (36, 24, 17))
-              draw = ImageDraw.Draw(sheet)
-              draw.text((cw - 155, ch - 18), f"Page {p + 1}/{total_pages}", fill=(195, 172, 138))
-              for idx, (sid, st, en, path) in enumerate(chunk):
-                  x = pad + idx * (tw + pad)
-                  y = pad
-                  draw.rectangle([x, y, x + tw, y + header_h], fill=(58, 38, 27))
-                  draw.text((x + 14, y + 13), f"Shot #{sid}   ({st:.2f}s - {en:.2f}s)", fill=(250, 243, 227))
-                  im = Image.open(path).convert("RGB").resize((tw, th))
-                  sheet.paste(im, (x, y + header_h))
-              pages.append(sheet)
-
-          if pages:
-              pages[0].save("out/contact_sheet_grid.pdf", save_all=True, append_images=pages[1:])
-          print(f"✅ Landscape 2-shot-per-page PDF ready: {len(tiles)} shots -> {len(pages)} pages.")
+          pdf_path = "out/contact_sheet_grid.pdf"
+          pages[0].save(pdf_path, save_all=True, append_images=pages[1:], resolution=150.0)
+          print(f"✅ Contact sheet PDF saved: {pdf_path} ({total_pages} pages)")
           EOF
 
       - name: Render Draft Video (Draft Mode)
         if: ${{ github.event.inputs.mode == 'draft' }}
-        working-directory: ${{ steps.unzip.outputs.project_dir }}
-        run: npm run render-draft
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          mkdir -p out
+          npx remotion render src/index.ts "$COMP_ID" "out/${PROJECT_NAME}_draft.mp4" \
+            --width="$HALF_W" \
+            --height="$HALF_H" \
+            --codec=h264 \
+            --crf=28 \
+            --pixel-format=yuv420p
 
       - name: Render Full HD Video (Full Mode)
         if: ${{ github.event.inputs.mode == 'full' }}
-        working-directory: ${{ steps.unzip.outputs.project_dir }}
-        run: npm run render
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          mkdir -p out
+          npx remotion render src/index.ts "$COMP_ID" "out/${PROJECT_NAME}_full.mp4" \
+            --width="$FULL_W" \
+            --height="$FULL_H" \
+            --codec=h264 \
+            --crf=18 \
+            --pixel-format=yuv420p
 
-      - name: Publish to GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Upload Output Artifact
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: render-${{ github.event.inputs.mode }}-run-${{ github.run_number }}
-          name: "${{ steps.unzip.outputs.project_name }} (${{ github.event.inputs.mode }} #${{ github.run_number }})"
-          body: |
-            - **Project:** `${{ steps.unzip.outputs.project_name }}`
-            - **Mode:** `${{ github.event.inputs.mode }}`
-            - **Run:** `#${{ github.run_number }}`
-          files: |
-            ${{ steps.unzip.outputs.project_dir }}/out/*.mp4
-            ${{ steps.unzip.outputs.project_dir }}/out/contact_sheet_grid.pdf
-          fail_on_unmatched_files: false
+          name: ${{ env.PROJECT_NAME }}-${{ github.event.inputs.mode }}
+          path: |
+            ${{ env.PROJECT_DIR }}/out/*.pdf
+            ${{ env.PROJECT_DIR }}/out/*.mp4
+          retention-days: 7
+
+      - name: Publish to GitHub Release (Easy Mobile Download)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${PROJECT_NAME}-${{ github.event.inputs.mode }}-$(date +%Y%m%d-%H%M)"
+          FILES=$(ls "${PROJECT_DIR}"/out/*.pdf "${PROJECT_DIR}"/out/*.mp4 2>/dev/null || true)
+          if [ -n "$FILES" ]; then
+            gh release create "$TAG" $FILES --title "$TAG" --notes "Rendered automatically in ${{ github.event.inputs.mode }} mode (${FULL_W}x${FULL_H})."
+            echo "✅ Published Release: $TAG"
+          fi
