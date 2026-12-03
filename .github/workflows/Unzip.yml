@@ -1,45 +1,58 @@
-name: Setup Shared Assets & Template
+name: Update Template & Shared Assets
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - 'shared_assets_and_template.zip'
 
 permissions:
   contents: write
 
 jobs:
-  unzip-and-commit:
+  update-repo:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Check ZIP Exists
+      - name: Unzip & Apply Safe Updates
         run: |
-          if [ ! -f "shared_assets_and_template.zip" ]; then
-            echo "❌ shared_assets_and_template.zip ফাইলটি রিপোজিটরির রুটে পাওয়া যায়নি!"
+          if [ ! -f "repo_update_v672.zip" ]; then
+            echo "❌ repo_update_v672.zip ফাইলটি রিপোর রুটে পাওয়া যায়নি!"
             exit 1
           fi
 
-      - name: Unzip shared_assets & template into Repo Root
-        run: |
-          unzip -o shared_assets_and_template.zip -d .
-          rm -f shared_assets_and_template.zip
-          echo "✅ Unzipped shared_assets/ and template/ successfully:"
-          ls -la shared_assets/ template/ template/src/
+          unzip -o repo_update_v672.zip -d .
+          rm -f repo_update_v672.zip
+          echo "✅ template ও shared_assets ফাইল আপডেট হয়েছে।"
 
-      - name: Commit & Push to Repository
+      - name: Auto-Patch Overlays.tsx (Zero Popup Crash Safety)
+        run: |
+          python3 - << 'EOF'
+          import os, re
+          p = "template/src/Overlays.tsx"
+          if os.path.exists(p):
+              with open(p, "r", encoding="utf-8") as f:
+                  src = f.read()
+              # popup.title.length নিরাপদ করা যাতে title না থাকলেও ক্র্যাশ না করে
+              patched = src.replace("popup.title.length", "(popup.title || popup.text || '').length")
+              if patched != src:
+                  with open(p, "w", encoding="utf-8") as f:
+                      f.write(patched)
+                  print("✅ template/src/Overlays.tsx সেফটি-প্যাচ সম্পন্ন।")
+              else:
+                  print("ℹ️ Overlays.tsx আগেই নিরাপদ আছে।")
+          else:
+              print("⚠️ template/src/Overlays.tsx পাওয়া যায়নি, স্কিপ করা হলো।")
+          EOF
+
+      - name: Commit & Push Updated Files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add shared_assets/ template/
-          git add -u shared_assets_and_template.zip || true
-          if git diff --staged --quiet; then
+          git add -A
+          if git diff --cached --quiet; then
             echo "ℹ️ কোনো নতুন পরিবর্তন নেই।"
           else
-            git commit -m "Setup shared_assets and template folders automatically"
+            git commit -m "chore: update template config, shared_assets & Overlays safety patch (v6.72)"
             git push
-            echo "✅ রিপোজিটরিতে অটোমেটিক সেটআপ ও পুশ সম্পন্ন হয়েছে!"
+            echo "✅ সব আপডেট GitHub রিপোতে সেভ হয়ে গেছে!"
           fi
