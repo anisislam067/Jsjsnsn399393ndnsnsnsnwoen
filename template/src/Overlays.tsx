@@ -174,7 +174,7 @@ export const PopupCardLayer: React.FC<{
     { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
   );
 
-  const w = Math.min(480, Math.max(250, popup.title.length * 16 + 56));
+  const w = Math.min(480, Math.max(250, (popup.title || popup.text || '').length * 16 + 56));
   const h = popup.subtitle ? 92 : 66;
   const x =
     popup.position === 'top-left'
