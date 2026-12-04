@@ -28,8 +28,6 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
-          # লক সিস্টেমের জন্য পুরো গিট হিস্ট্রি দরকার — ডিফল্ট shallow চেকআউটে
-          # git log শুধু শেষ কমিটটাই দেখে, তাই fetch-depth: 0 বাধ্যতামূলক।
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -47,16 +45,9 @@ jobs:
           if [ -n "${{ github.event.inputs.zip_file }}" ]; then
             ZIP_FILE="${{ github.event.inputs.zip_file }}"
           else
-            # লক সিস্টেম: গিট হিস্ট্রি (git log) দেখে সবচেয়ে শেষে কমিট করা স্টোরি ZIP নেওয়া।
-            # ls -t দিয়ে নয় — কারণ ফ্রেশ চেকআউটে সব ফাইলের সময় একই হয়ে যায়,
-            # তাই ls -t যেকোনো একটা ZIP তুলে নেয়। git log-এ কমিটের তারিখ থাকে, তাই
-            # যেটা সবার শেষে আপলোড/কমিট করা হয়েছে, সেটাই নিশ্চিতভাবে আসে।
-            # বাদ দেওয়া হয়: repo_update* প্যাকেজ, shared_assets_and_template.zip,
-            # characters_all.zip (এগুলো স্টোরি ZIP নয়)।
             ZIP_FILE=$(git log --diff-filter=AM --name-only --pretty=format: -- '*.zip' \
               | grep -Ev '^repo_update|^(shared_assets_and_template|characters_all)\.zip$|^$' \
               | while IFS= read -r f; do [ -f "$f" ] && echo "$f" && break; done)
-            # গিট হিস্ট্রিতে কিছু না পাওয়া গেলে ফলব্যাক: সময় অনুযায়ী সবচেয়ে নতুন ZIP
             if [ -z "$ZIP_FILE" ]; then
               ZIP_FILE=$(ls -t *.zip 2>/dev/null | grep -v '^repo_update' | head -n 1 || true)
             fi
@@ -99,6 +90,74 @@ jobs:
             echo "✅ Original shared_assets injected into $PROJECT_DIR/public/"
           fi
 
+      - name: Install & Lock Custom Bangla Font (System + Fontconfig)
+        run: |
+          command -v fc-query >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq fontconfig)
+
+          FONT_SRC="shared_assets/Li Kaium Simanto Unicode.ttf"
+          if [ ! -f "$FONT_SRC" ]; then
+            FONT_SRC=$(find shared_assets -maxdepth 3 -iname "*kaium*.ttf" | head -n 1 || true)
+          fi
+
+          if [ -z "$FONT_SRC" ] || [ ! -f "$FONT_SRC" ]; then
+            echo "❌ Li Kaium Simanto Unicode.ttf পাওয়া যায়নি!"
+            ls -la shared_assets/ || true
+            exit 1
+          fi
+
+          FONT_SIZE=$(stat -c%s "$FONT_SRC")
+          echo "✅ Found Font: $FONT_SRC ($FONT_SIZE bytes)"
+          if [ "$FONT_SIZE" -lt 10000 ]; then
+            echo "❌ ফন্ট ফাইলটি আসল TTF নয় (সম্ভবত Git LFS পয়েন্টার বা খালি ফাইল)!"
+            exit 1
+          fi
+
+          # ১) প্রজেক্টের public/ ফোল্ডারে স্পেসসহ ও স্পেসছাড়া দুই নামেই কপি
+          cp -f "$FONT_SRC" "$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf"
+          cp -f "$FONT_SRC" "$PROJECT_DIR/public/LiKaiumSimantoUnicode.ttf"
+
+          # ২) Ubuntu সিস্টেম ফন্টে ইনস্টল (Chromium OTS WebFont ব্লক বাইপাস করতে)
+          sudo mkdir -p /usr/local/share/fonts/sfa
+          sudo cp -f "$FONT_SRC" /usr/local/share/fonts/sfa/LiKaiumSimantoUnicode.ttf
+          mkdir -p "$HOME/.local/share/fonts"
+          cp -f "$FONT_SRC" "$HOME/.local/share/fonts/LiKaiumSimantoUnicode.ttf"
+
+          # ৩) ফন্টের ভেতরের আসল Family Name বের করা
+          REAL_FAMILY=$(fc-query --format='%{family}\n' "$FONT_SRC" | head -n 1 | cut -d',' -f1)
+          echo "✅ Real Internal Font Family: $REAL_FAMILY"
+
+          # ৪) Fontconfig-এ SFAKaiumFont, Li Kaium Simanto Unicode এবং সব বাংলা টেক্সট এই ফন্টে লক করা
+          mkdir -p "$HOME/.config/fontconfig"
+          cat <<EOF | sudo tee /etc/fonts/local.conf > "$HOME/.config/fontconfig/fonts.conf"
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+          <fontconfig>
+            <alias>
+              <family>SFAKaiumFont</family>
+              <prefer><family>${REAL_FAMILY}</family></prefer>
+            </alias>
+            <alias>
+              <family>Li Kaium Simanto Unicode</family>
+              <prefer><family>${REAL_FAMILY}</family></prefer>
+            </alias>
+            <match target="pattern">
+              <test name="lang" compare="contains">
+                <string>bn</string>
+              </test>
+              <edit name="family" mode="prepend" binding="strong">
+                <string>${REAL_FAMILY}</string>
+              </edit>
+            </match>
+          </fontconfig>
+          EOF
+
+          sudo fc-cache -f -v >/dev/null
+          fc-cache -f >/dev/null
+          echo "=== Fontconfig Match Verification ==="
+          fc-match "SFAKaiumFont"
+          fc-match "Li Kaium Simanto Unicode"
+          fc-match ":lang=bn"
+
       - name: Detect Video Resolution & Composition ID
         run: |
           python3 - << 'EOF'
@@ -112,7 +171,6 @@ jobs:
           full_w = int(m_w.group(1)) if m_w else 1080
           full_h = int(m_h.group(1)) if m_h else 1350
 
-          # Ensure H264-safe even dimensions for full, draft, and grid
           full_w = full_w - (full_w % 2)
           full_h = full_h - (full_h % 2)
           half_w = (full_w // 2) - ((full_w // 2) % 2)
@@ -172,7 +230,6 @@ jobs:
               subprocess.run(cmd, check=True)
               rendered.append((idx, start_sec, end_sec, out_png))
 
-          # Build 2-shots-per-page landscape PDF
           pad = 28
           header_h = 42
           footer_h = 30
