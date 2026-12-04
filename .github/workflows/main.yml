@@ -90,7 +90,7 @@ jobs:
             echo "✅ Original shared_assets injected into $PROJECT_DIR/public/"
           fi
 
-      - name: Install & Force-Lock Custom Bangla Font (Zero-Error XML + System Font)
+      - name: Install & Force-Lock Custom Bangla Font (Strong Fontconfig + Unshadow)
         run: |
           command -v fc-query >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq fontconfig)
 
@@ -112,7 +112,7 @@ jobs:
             exit 1
           fi
 
-          # ১) প্রজেক্টের public/ ফোল্ডারে স্পেসসহ ও স্পেসছাড়া দুই নামেই কপি
+          # ১) public/ ফোল্ডারে স্পেসসহ ও স্পেসছাড়া দুই নামেই কপি
           cp -f "$FONT_SRC" "$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf"
           cp -f "$FONT_SRC" "$PROJECT_DIR/public/LiKaiumSimantoUnicode.ttf"
 
@@ -122,7 +122,7 @@ jobs:
           mkdir -p "$HOME/.local/share/fonts"
           cp -f "$FONT_SRC" "$HOME/.local/share/fonts/LiKaiumSimantoUnicode.ttf"
 
-          # ৩) Python দিয়ে ZERO-SPACE নির্ভুল XML তৈরি (আগের XML parse error ১০০% ফিক্স!)
+          # ৩) Strong-binding Fontconfig XML + বাকি Ubuntu বাংলা ফন্ট ব্লক (Chromium আর ফলব্যাক করতে পারবে না!)
           python3 - "$FONT_SRC" << 'PYEOF'
           import os, subprocess, sys, textwrap, xml.etree.ElementTree as ET
 
@@ -136,18 +136,25 @@ jobs:
           <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
           <fontconfig>
             <dir>/usr/local/share/fonts/sfa</dir>
-            <alias>
-              <family>SFAKaiumFont</family>
-              <prefer><family>{real_family}</family></prefer>
-            </alias>
-            <alias>
-              <family>Li Kaium Simanto Unicode</family>
-              <prefer><family>{real_family}</family></prefer>
-            </alias>
-            <alias>
-              <family>sans-serif</family>
-              <prefer><family>{real_family}</family></prefer>
-            </alias>
+
+            <match target="pattern">
+              <test name="family" compare="eq" ignore-blanks="true">
+                <string>SFAKaiumFont</string>
+              </test>
+              <edit name="family" mode="assign" binding="strong">
+                <string>{real_family}</string>
+              </edit>
+            </match>
+
+            <match target="pattern">
+              <test name="family" compare="eq" ignore-blanks="true">
+                <string>Li Kaium Simanto Unicode</string>
+              </test>
+              <edit name="family" mode="assign" binding="strong">
+                <string>{real_family}</string>
+              </edit>
+            </match>
+
             <match target="pattern">
               <test name="lang" compare="contains">
                 <string>bn</string>
@@ -156,10 +163,25 @@ jobs:
                 <string>{real_family}</string>
               </edit>
             </match>
+
+            <selectfont>
+              <rejectfont>
+                <glob>/usr/share/fonts/*/*Bengali*</glob>
+                <glob>/usr/share/fonts/*/*/*Bengali*</glob>
+                <glob>/usr/share/fonts/*/*Lohit*</glob>
+                <glob>/usr/share/fonts/*/*/*Lohit*</glob>
+                <glob>/usr/share/fonts/*/*Mukti*</glob>
+                <glob>/usr/share/fonts/*/*/*Mukti*</glob>
+                <glob>/usr/share/fonts/*/*Kalimati*</glob>
+                <glob>/usr/share/fonts/*/*/*Siyam*</glob>
+                <glob>/usr/share/fonts/*/*/*FreeSans*</glob>
+                <glob>/usr/share/fonts/*/*/*FreeSerif*</glob>
+              </rejectfont>
+            </selectfont>
           </fontconfig>
           """
           clean_xml = textwrap.dedent(xml_raw).lstrip()
-          ET.fromstring(clean_xml)  # XML ভ্যালিড কি না নিশ্চিত করা
+          ET.fromstring(clean_xml)
 
           user_conf = os.path.expanduser("~/.config/fontconfig/fonts.conf")
           os.makedirs(os.path.dirname(user_conf), exist_ok=True)
@@ -170,35 +192,56 @@ jobs:
           with open(tmp_conf, "w", encoding="utf-8") as f:
               f.write(clean_xml)
           subprocess.run(["sudo", "cp", "-f", tmp_conf, "/etc/fonts/local.conf"], check=True)
-          print("✅ Valid Fontconfig XML written cleanly!")
+          print("✅ Strong Fontconfig XML installed cleanly!")
           PYEOF
 
-          # ৪) @font-face এ local('Li Kaium Simanto Unicode') আগে বসানো (WebFont OTS বাইপাস!)
+          # ৪) FullVideo.tsx ও fontLoader.ts থেকে 'Li Kaium Simanto Unicode'-এর @font-face শ্যাডোয়িং সরানো
           python3 - "$PROJECT_DIR" << 'PYEOF'
-          import os, re, sys
+          import os, sys
 
           proj = sys.argv[1]
-          for rel in ["src/FullVideo.tsx", "src/fontLoader.ts"]:
-              p = os.path.join(proj, rel)
-              if not os.path.exists(p):
-                  continue
-              txt = open(p, encoding="utf-8").read()
-              new_txt = re.sub(
-                  r"src:\s*url\(([^)]+)\)\s*format\('truetype'\);",
-                  r"src: local('Li Kaium Simanto Unicode'), url(\1) format('truetype');",
-                  txt,
+
+          def strip_system_fontface(path):
+              if not os.path.exists(path):
+                  return
+              txt = open(path, encoding="utf-8").read()
+              txt = txt.replace(
+                  "const families = ['SFAKaiumFont', 'Li Kaium Simanto Unicode'];",
+                  "const families = ['SFAKaiumFont'];"
               )
+              txt = txt.replace(
+                  "'Li Kaium Simanto Unicode.ttf',\n",
+                  "'LiKaiumSimantoUnicode.ttf',\n  'Li Kaium Simanto Unicode.ttf',\n"
+              )
+              lines = txt.splitlines()
+              out_lines = []
+              skip = False
+              for i, ln in enumerate(lines):
+                  if "@font-face" in ln and i + 1 < len(lines) and "'Li Kaium Simanto Unicode'" in lines[i + 1]:
+                      skip = True
+                      continue
+                  if skip:
+                      if ln.strip() == "}":
+                          skip = False
+                      continue
+                  out_lines.append(ln)
+              new_txt = "\n".join(out_lines) + "\n"
               if new_txt != txt:
-                  open(p, "w", encoding="utf-8").write(new_txt)
-                  print(f"✅ Patched local() priority in {rel}")
+                  open(path, "w", encoding="utf-8").write(new_txt)
+                  print(f"✅ Unshadowed system font in {os.path.basename(path)}")
+
+          strip_system_fontface(os.path.join(proj, "src", "fontLoader.ts"))
+          strip_system_fontface(os.path.join(proj, "src", "FullVideo.tsx"))
           PYEOF
 
           sudo fc-cache -f >/dev/null
           fc-cache -f >/dev/null
 
-          echo "=== Fontconfig Match Verification ==="
-          fc-match "Li Kaium Simanto Unicode"
+          echo "=== Fontconfig Verification (সবগুলোতে LiKaiumSimantoUnicode.ttf দেখাতে হবে) ==="
           fc-match "SFAKaiumFont"
+          fc-match "SFAKaiumFont:bold"
+          fc-match "Li Kaium Simanto Unicode"
+          fc-match "Li Kaium Simanto Unicode:bold"
           fc-match ":charset=0986"
           fc-match ":lang=bn"
 
