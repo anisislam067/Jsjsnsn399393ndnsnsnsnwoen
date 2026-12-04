@@ -27,6 +27,10 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          # লক সিস্টেমের জন্য পুরো গিট হিস্ট্রি দরকার — ডিফল্ট shallow চেকআউটে
+          # git log শুধু শেষ কমিটটাই দেখে, তাই fetch-depth: 0 বাধ্যতামূলক।
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -38,12 +42,24 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Find & Unzip Latest Story ZIP
+      - name: Find & Unzip Latest Story ZIP (লক সিস্টেম)
         run: |
           if [ -n "${{ github.event.inputs.zip_file }}" ]; then
             ZIP_FILE="${{ github.event.inputs.zip_file }}"
           else
-            ZIP_FILE=$(ls -t *.zip 2>/dev/null | grep -v '^repo_update' | head -n 1 || true)
+            # লক সিস্টেম: গিট হিস্ট্রি (git log) দেখে সবচেয়ে শেষে কমিট করা স্টোরি ZIP নেওয়া।
+            # ls -t দিয়ে নয় — কারণ ফ্রেশ চেকআউটে সব ফাইলের সময় একই হয়ে যায়,
+            # তাই ls -t যেকোনো একটা ZIP তুলে নেয়। git log-এ কমিটের তারিখ থাকে, তাই
+            # যেটা সবার শেষে আপলোড/কমিট করা হয়েছে, সেটাই নিশ্চিতভাবে আসে।
+            # বাদ দেওয়া হয়: repo_update* প্যাকেজ, shared_assets_and_template.zip,
+            # characters_all.zip (এগুলো স্টোরি ZIP নয়)।
+            ZIP_FILE=$(git log --diff-filter=AM --name-only --pretty=format: -- '*.zip' \
+              | grep -Ev '^repo_update|^(shared_assets_and_template|characters_all)\.zip$|^$' \
+              | while IFS= read -r f; do [ -f "$f" ] && echo "$f" && break; done)
+            # গিট হিস্ট্রিতে কিছু না পাওয়া গেলে ফলব্যাক: সময় অনুযায়ী সবচেয়ে নতুন ZIP
+            if [ -z "$ZIP_FILE" ]; then
+              ZIP_FILE=$(ls -t *.zip 2>/dev/null | grep -v '^repo_update' | head -n 1 || true)
+            fi
           fi
 
           if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
