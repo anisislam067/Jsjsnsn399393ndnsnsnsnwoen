@@ -30,6 +30,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Record Start Time
+        run: echo "START_TS=$(date +%s)" >> $GITHUB_ENV
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -390,4 +393,47 @@ jobs:
           if [ -n "$FILES" ]; then
             gh release create "$TAG" $FILES --title "$TAG" --notes "Rendered automatically in ${{ github.event.inputs.mode }} mode (${FULL_W}x${FULL_H})."
             echo "✅ Published Release: $TAG"
+            echo "RELEASE_TAG=$TAG" >> $GITHUB_ENV
+            echo "RELEASE_URL=${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG" >> $GITHUB_ENV
           fi
+
+      - name: Telegram-এ রেজাল্ট জানানো
+        if: always()
+        run: |
+          STATUS="${{ job.status }}"
+          MODE="${{ github.event.inputs.mode }}"
+          PROJECT="${PROJECT_NAME:-অজানা}"
+          END_TXT=$(TZ=Asia/Dhaka date '+%d %b %Y, %I:%M %p')
+          if [ -n "${START_TS:-}" ]; then
+            DUR=$(( $(date +%s) - START_TS ))
+            DUR_TXT="$((DUR/60))মি $((DUR%60))সে"
+          else
+            DUR_TXT="অজানা"
+          fi
+          FILES=""
+          if [ -n "${PROJECT_DIR:-}" ] && [ -d "$PROJECT_DIR/out" ]; then
+            FILES=$(ls -1 "$PROJECT_DIR/out" 2>/dev/null | grep -v '^stills$' | tr '\n' ', ' | sed 's/, $//')
+          fi
+          [ -z "$FILES" ] && FILES="কোনো ফাইল তৈরি হয়নি"
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ "$STATUS" = "success" ]; then
+            HEAD="✅ রেন্ডার সফল হয়েছে!"
+          else
+            HEAD="❌ রেন্ডার ব্যর্থ হয়েছে!"
+          fi
+          MSG="$HEAD
+          📁 প্রজেক্ট: $PROJECT
+          🎬 মোড: $MODE
+          📄 ফাইল: $FILES"
+          if [ -n "${RELEASE_URL:-}" ]; then
+            MSG="$MSG
+          🔗 ডাউনলোড: $RELEASE_URL"
+          fi
+          MSG="$MSG
+          ⏱️ সময় লেগেছে: $DUR_TXT
+          🕐 শেষ: $END_TXT
+          📋 লগ: $RUN_URL"
+          curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
+            -d chat_id="${{ secrets.TELEGRAM_CHAT_ID }}" \
+            --data-urlencode "text=$MSG" \
+            || echo "⚠️ Telegram মেসেজ পাঠানো যায়নি — TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID সিক্রেট চেক করো"
