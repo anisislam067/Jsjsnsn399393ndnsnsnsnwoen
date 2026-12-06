@@ -399,6 +399,8 @@ jobs:
 
       - name: Telegram-এ রেজাল্ট জানানো
         if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           STATUS="${{ job.status }}"
           MODE="${{ github.event.inputs.mode }}"
@@ -433,6 +435,14 @@ jobs:
           ⏱️ সময় লেগেছে: $DUR_TXT
           🕐 শেষ: $END_TXT
           📋 লগ: $RUN_URL"
+          if [ "$STATUS" != "success" ]; then
+            LOG_TAIL=$(gh run view ${{ github.run_id }} --log-failed 2>/dev/null | tail -n 50 | tail -c 2800 || true)
+            if [ -n "$LOG_TAIL" ]; then
+              MSG="$MSG
+          🧾 এররের শেষ লাইন:
+          $LOG_TAIL"
+            fi
+          fi
           curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
             -d chat_id="${{ secrets.TELEGRAM_CHAT_ID }}" \
             --data-urlencode "text=$MSG" \
