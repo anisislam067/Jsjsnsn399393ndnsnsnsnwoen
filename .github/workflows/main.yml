@@ -292,7 +292,7 @@ jobs:
           mkdir -p out/stills
 
           python3 - << 'EOF'
-          import os, re, json, math, subprocess
+          import os, re, json, math, subprocess, zipfile
           from PIL import Image, ImageDraw, ImageFont
 
           comp_id = os.environ["COMP_ID"]
@@ -349,6 +349,13 @@ jobs:
           pdf_path = "out/contact_sheet_grid.pdf"
           pages[0].save(pdf_path, save_all=True, append_images=pages[1:], resolution=150.0)
           print(f"✅ Contact sheet PDF saved: {pdf_path} ({total_pages} pages)")
+
+          # সব স্টিল একসাথে ZIP (রিলিজে এক ক্লিকে ডাউনলোডের জন্য)
+          zip_path = "out/stills.zip"
+          with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+              for _, _, _, png_path in rendered:
+                  zf.write(png_path, os.path.basename(png_path))
+          print(f"✅ stills.zip saved: {zip_path} ({len(rendered)} PNGs)")
           EOF
 
       - name: Render Draft Video (Draft Mode)
@@ -382,6 +389,7 @@ jobs:
           path: |
             ${{ env.PROJECT_DIR }}/out/*.pdf
             ${{ env.PROJECT_DIR }}/out/*.mp4
+            ${{ env.PROJECT_DIR }}/out/stills/*.png
           retention-days: 7
 
       - name: Publish to GitHub Release (Easy Mobile Download)
@@ -389,12 +397,41 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${PROJECT_NAME}-${{ github.event.inputs.mode }}-$(date +%Y%m%d-%H%M)"
+          MODE="${{ github.event.inputs.mode }}"
           FILES=$(ls "${PROJECT_DIR}"/out/*.pdf "${PROJECT_DIR}"/out/*.mp4 2>/dev/null || true)
+          # Grid মোড: স্টিল PNG-র সংখ্যা (রিলিজ নোট + টেলিগ্রামের জন্য)
+          STILLS_COUNT=0
+          if [ "$MODE" = "grid" ] && [ -d "${PROJECT_DIR}/out/stills" ]; then
+            STILLS_COUNT=$(ls "${PROJECT_DIR}"/out/stills/*.png 2>/dev/null | wc -l)
+            echo "STILLS_COUNT=$STILLS_COUNT" >> $GITHUB_ENV
+          fi
+          NOTES="Rendered automatically in $MODE mode (${FULL_W}x${FULL_H})."
+          [ "$STILLS_COUNT" -gt 0 ] && NOTES="$NOTES Includes $STILLS_COUNT still PNGs + stills.zip."
           if [ -n "$FILES" ]; then
-            gh release create "$TAG" $FILES --title "$TAG" --notes "Rendered automatically in ${{ github.event.inputs.mode }} mode (${FULL_W}x${FULL_H})."
+            gh release create "$TAG" $FILES --title "$TAG" --notes "$NOTES"
             echo "✅ Published Release: $TAG"
             echo "RELEASE_TAG=$TAG" >> $GITHUB_ENV
             echo "RELEASE_URL=${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG" >> $GITHUB_ENV
+            # মেইন ফাইলের ডাইরেক্ট ডাউনলোড লিংক (ক্লিক করলেই ডাউনলোড শুরু হবে)
+            case "$MODE" in
+              grid)  MAIN_FILE="contact_sheet_grid.pdf" ;;
+              draft) MAIN_FILE="${PROJECT_NAME}_draft.mp4" ;;
+              full)  MAIN_FILE="${PROJECT_NAME}_full.mp4" ;;
+            esac
+            echo "MAIN_FILE=$MAIN_FILE" >> $GITHUB_ENV
+            DIRECT_FILE="${MAIN_FILE// /%20}"
+            echo "DIRECT_URL=${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG/$DIRECT_FILE" >> $GITHUB_ENV
+            # Grid মোড: সব স্টিল PNG + একসাথে ZIP — সবই রিলিজে আপলোড হবে
+            if [ "$STILLS_COUNT" -gt 0 ]; then
+              ZIP_ARG=""
+              if [ -f "${PROJECT_DIR}/out/stills.zip" ]; then
+                ZIP_ARG="${PROJECT_DIR}/out/stills.zip"
+                echo "STILLS_ZIP_URL=${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG/stills.zip" >> $GITHUB_ENV
+              fi
+              gh release upload "$TAG" "${PROJECT_DIR}"/out/stills/*.png $ZIP_ARG --clobber \
+                && echo "✅ $STILLS_COUNT PNG + stills.zip রিলিজে আপলোড হয়েছে" \
+                || echo "⚠️ কিছু PNG আপলোড হয়নি — রিলিজ পেজে চেক করো"
+            fi
           fi
 
       - name: Telegram-এ রেজাল্ট জানানো
@@ -414,7 +451,7 @@ jobs:
           fi
           FILES=""
           if [ -n "${PROJECT_DIR:-}" ] && [ -d "$PROJECT_DIR/out" ]; then
-            FILES=$(ls -1 "$PROJECT_DIR/out" 2>/dev/null | grep -v '^stills$' | tr '\n' ', ' | sed 's/, $//')
+            FILES=$(ls -1 "$PROJECT_DIR/out" 2>/dev/null | grep -v '^stills$' | paste -sd ',' - | sed 's/,/, /g')
           fi
           [ -z "$FILES" ] && FILES="কোনো ফাইল তৈরি হয়নি"
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
@@ -427,9 +464,21 @@ jobs:
           📁 প্রজেক্ট: $PROJECT
           🎬 মোড: $MODE
           📄 ফাইল: $FILES"
+          if [ -n "${DIRECT_URL:-}" ]; then
+            MSG="$MSG
+          ⬇️ ডাইরেক্ট ডাউনলোড: $DIRECT_URL"
+          fi
+          if [ "${STILLS_COUNT:-0}" -gt 0 ] 2>/dev/null; then
+            MSG="$MSG
+          🖼️ স্টিল: ${STILLS_COUNT}টি PNG — সবই রিলিজে আপলোড হয়েছে"
+            if [ -n "${STILLS_ZIP_URL:-}" ]; then
+              MSG="$MSG
+          📦 সব স্টিল একসাথে (ZIP): $STILLS_ZIP_URL"
+            fi
+          fi
           if [ -n "${RELEASE_URL:-}" ]; then
             MSG="$MSG
-          🔗 ডাউনলোড: $RELEASE_URL"
+          📂 রিলিজ পেজ (সব ফাইল): $RELEASE_URL"
           fi
           MSG="$MSG
           ⏱️ সময় লেগেছে: $DUR_TXT
