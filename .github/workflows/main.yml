@@ -300,11 +300,11 @@ jobs:
           full_h = int(os.environ["FULL_H"])
 
           fd = open("src/fullData.ts", encoding="utf-8").read()
-          m = re.search(r"export const SHOTS_FULL[^=]*=\s*(\[.*\]);", fd, re.DOTALL)
+          m = re.search(r"export const SHOTS_FULL[^=]*=\s*\[", fd)
           if not m:
               raise RuntimeError("SHOTS_FULL array not found in src/fullData.ts")
 
-          shots = json.loads(m.group(1))
+          shots, _ = json.JSONDecoder().raw_decode(fd[m.end() - 1:])
           print(f"Total shots to render: {len(shots)}")
 
           rendered = []
