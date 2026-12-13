@@ -296,8 +296,8 @@ jobs:
           from PIL import Image, ImageDraw, ImageFont
 
           comp_id = os.environ["COMP_ID"]
-          half_w = int(os.environ["HALF_W"])
-          half_h = int(os.environ["HALF_H"])
+          full_w = int(os.environ["FULL_W"])
+          full_h = int(os.environ["FULL_H"])
 
           fd = open("src/fullData.ts", encoding="utf-8").read()
           m = re.search(r"export const SHOTS_FULL[^=]*=\s*(\[.*\]);", fd, re.DOTALL)
@@ -312,19 +312,20 @@ jobs:
               start_sec = float(s["startSec"])
               end_sec = float(s["endSec"])
               mid_frame = max(0, int(round(((start_sec + end_sec) / 2.0) * 30)))
-              out_png = f"out/stills/shot_{idx:03d}.png"
+              out_jpg = f"out/stills/shot_{idx:03d}.jpg"
               cmd = [
-                  "npx", "remotion", "still", "src/index.ts", comp_id, out_png,
-                  f"--frame={mid_frame}", f"--width={half_w}", f"--height={half_h}"
+                  "npx", "remotion", "still", "src/index.ts", comp_id, out_jpg,
+                  f"--frame={mid_frame}", f"--width={full_w}", f"--height={full_h}",
+                  "--image-format=jpeg", "--jpeg-quality=92"
               ]
               subprocess.run(cmd, check=True)
-              rendered.append((idx, start_sec, end_sec, out_png))
+              rendered.append((idx, start_sec, end_sec, out_jpg))
 
           pad = 28
           header_h = 42
           footer_h = 30
-          page_w = half_w * 2 + pad * 3
-          page_h = half_h + header_h + footer_h + pad * 2
+          page_w = full_w * 2 + pad * 3
+          page_h = full_h + header_h + footer_h + pad * 2
           total_pages = math.ceil(len(rendered) / 2)
 
           try:
@@ -337,25 +338,25 @@ jobs:
               canvas = Image.new("RGB", (page_w, page_h), (42, 28, 19))
               draw = ImageDraw.Draw(canvas)
               pair = rendered[p_idx * 2 : p_idx * 2 + 2]
-              for col, (sid, st, en, png_path) in enumerate(pair):
-                  x0 = pad + col * (half_w + pad)
+              for col, (sid, st, en, img_path) in enumerate(pair):
+                  x0 = pad + col * (full_w + pad)
                   y0 = pad + header_h
                   draw.text((x0, pad + 10), f"Shot #{sid}  ({st:.2f}s - {en:.2f}s)", fill=(245, 232, 206), font=font)
-                  img = Image.open(png_path).convert("RGB")
+                  img = Image.open(img_path).convert("RGB")
                   canvas.paste(img, (x0, y0))
               draw.text((page_w - 130, page_h - footer_h + 4), f"Page {p_idx + 1}/{total_pages}", fill=(210, 192, 165), font=font)
               pages.append(canvas)
 
           pdf_path = "out/contact_sheet_grid.pdf"
-          pages[0].save(pdf_path, save_all=True, append_images=pages[1:], resolution=150.0)
+          pages[0].save(pdf_path, save_all=True, append_images=pages[1:], resolution=300.0, quality=92)
           print(f"✅ Contact sheet PDF saved: {pdf_path} ({total_pages} pages)")
 
           # সব স্টিল একসাথে ZIP (রিলিজে এক ক্লিকে ডাউনলোডের জন্য)
           zip_path = "out/stills.zip"
           with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-              for _, _, _, png_path in rendered:
-                  zf.write(png_path, os.path.basename(png_path))
-          print(f"✅ stills.zip saved: {zip_path} ({len(rendered)} PNGs)")
+              for _, _, _, img_path in rendered:
+                  zf.write(img_path, os.path.basename(img_path))
+          print(f"✅ stills.zip saved: {zip_path} ({len(rendered)} JPGs)")
           EOF
 
       - name: Render Draft Video (Draft Mode)
@@ -389,7 +390,7 @@ jobs:
           path: |
             ${{ env.PROJECT_DIR }}/out/*.pdf
             ${{ env.PROJECT_DIR }}/out/*.mp4
-            ${{ env.PROJECT_DIR }}/out/stills/*.png
+            ${{ env.PROJECT_DIR }}/out/stills/*.jpg
           retention-days: 7
 
       - name: Publish to GitHub Release (Easy Mobile Download)
@@ -399,14 +400,14 @@ jobs:
           TAG="${PROJECT_NAME}-${{ github.event.inputs.mode }}-$(date +%Y%m%d-%H%M)"
           MODE="${{ github.event.inputs.mode }}"
           FILES=$(ls "${PROJECT_DIR}"/out/*.pdf "${PROJECT_DIR}"/out/*.mp4 2>/dev/null || true)
-          # Grid মোড: স্টিল PNG-র সংখ্যা (রিলিজ নোট + টেলিগ্রামের জন্য)
+          # Grid মোড: স্টিল JPG-র সংখ্যা (রিলিজ নোট + টেলিগ্রামের জন্য)
           STILLS_COUNT=0
           if [ "$MODE" = "grid" ] && [ -d "${PROJECT_DIR}/out/stills" ]; then
-            STILLS_COUNT=$(ls "${PROJECT_DIR}"/out/stills/*.png 2>/dev/null | wc -l)
+            STILLS_COUNT=$(ls "${PROJECT_DIR}"/out/stills/*.jpg 2>/dev/null | wc -l)
             echo "STILLS_COUNT=$STILLS_COUNT" >> $GITHUB_ENV
           fi
           NOTES="Rendered automatically in $MODE mode (${FULL_W}x${FULL_H})."
-          [ "$STILLS_COUNT" -gt 0 ] && NOTES="$NOTES Includes $STILLS_COUNT still PNGs + stills.zip."
+          [ "$STILLS_COUNT" -gt 0 ] && NOTES="$NOTES Includes $STILLS_COUNT still JPGs + stills.zip."
           if [ -n "$FILES" ]; then
             gh release create "$TAG" $FILES --title "$TAG" --notes "$NOTES"
             echo "✅ Published Release: $TAG"
@@ -421,15 +422,15 @@ jobs:
             echo "MAIN_FILE=$MAIN_FILE" >> $GITHUB_ENV
             DIRECT_FILE="${MAIN_FILE// /%20}"
             echo "DIRECT_URL=${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG/$DIRECT_FILE" >> $GITHUB_ENV
-            # Grid মোড: সব স্টিল PNG + একসাথে ZIP — সবই রিলিজে আপলোড হবে
+            # Grid মোড: সব স্টিল JPG + একসাথে ZIP — সবই রিলিজে আপলোড হবে
             if [ "$STILLS_COUNT" -gt 0 ]; then
               ZIP_ARG=""
               if [ -f "${PROJECT_DIR}/out/stills.zip" ]; then
                 ZIP_ARG="${PROJECT_DIR}/out/stills.zip"
                 echo "STILLS_ZIP_URL=${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG/stills.zip" >> $GITHUB_ENV
               fi
-              gh release upload "$TAG" "${PROJECT_DIR}"/out/stills/*.png $ZIP_ARG --clobber \
-                && echo "✅ $STILLS_COUNT PNG + stills.zip রিলিজে আপলোড হয়েছে" \
+              gh release upload "$TAG" "${PROJECT_DIR}"/out/stills/*.jpg $ZIP_ARG --clobber \
+                && echo "✅ $STILLS_COUNT JPG + stills.zip রিলিজে আপলোড হয়েছে" \
                 || echo "⚠️ কিছু PNG আপলোড হয়নি — রিলিজ পেজে চেক করো"
             fi
           fi
@@ -468,7 +469,7 @@ jobs:
           📄 ফাইল: $FILES"
           if [ "${STILLS_COUNT:-0}" -gt 0 ] 2>/dev/null; then
             MSG="$MSG
-          🖼️ স্টিল: ${STILLS_COUNT}টি PNG — সবই রিলিজে আপলোড হয়েছে"
+          🖼️ স্টিল: ${STILLS_COUNT}টি JPG — সবই রিলিজে আপলোড হয়েছে"
           fi
           MSG="$MSG
           ⏱️ সময় লেগেছে: $DUR_TXT
