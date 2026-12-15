@@ -66,7 +66,11 @@ jobs:
           mkdir -p _build
           unzip -q -o "$ZIP_FILE" -d _build
 
-          FIRST_DIR=$(find _build -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          if [ -f "_build/package.json" ] || [ -f "_build/src/fullData.ts" ]; then
+            FIRST_DIR=""
+          else
+            FIRST_DIR=$(find _build -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          fi
           if [ -n "$FIRST_DIR" ]; then
             PROJECT_DIR="$FIRST_DIR"
             PROJECT_NAME=$(basename "$FIRST_DIR")
@@ -300,9 +304,9 @@ jobs:
           full_h = int(os.environ["FULL_H"])
 
           fd = open("src/fullData.ts", encoding="utf-8").read()
-          m = re.search(r"export const SHOTS_FULL[^=]*=\s*\[", fd)
+          m = re.search(r"export const (?:SHOTS_FULL|SHOTS)[^=]*=\s*\[", fd)
           if not m:
-              raise RuntimeError("SHOTS_FULL array not found in src/fullData.ts")
+              raise RuntimeError("SHOTS/SHOTS_FULL array not found in src/fullData.ts")
 
           shots, _ = json.JSONDecoder().raw_decode(fd[m.end() - 1:])
           print(f"Total shots to render: {len(shots)}")
