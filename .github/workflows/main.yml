@@ -79,8 +79,13 @@ jobs:
             PROJECT_NAME=$(basename "$ZIP_FILE" .zip)
           fi
 
+          ZIP_BASE=$(basename "$ZIP_FILE" .zip)
+          PDF_NAME="${ZIP_BASE}.pdf"
           echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
           echo "PROJECT_NAME=$PROJECT_NAME" >> $GITHUB_ENV
+          echo "ZIP_BASE=$ZIP_BASE" >> $GITHUB_ENV
+          echo "PDF_NAME=$PDF_NAME" >> $GITHUB_ENV
+          echo "📄 PDF-এর নাম হবে ZIP-এর নামে: $PDF_NAME"
           echo "✅ Detected Project Dir: $PROJECT_DIR ($PROJECT_NAME)"
 
       - name: Inject Template Boilerplate & Shared Assets
@@ -362,7 +367,7 @@ jobs:
               draw.text((page_w - 130, page_h - footer_h + 4), f"Page {p_idx + 1}/{total_pages}", fill=(210, 192, 165), font=font)
               pages.append(canvas)
 
-          pdf_path = "out/contact_sheet_grid.pdf"
+          pdf_path = os.path.join("out", os.environ.get("PDF_NAME") or "contact_sheet_grid.pdf")
           pages[0].save(pdf_path, save_all=True, append_images=pages[1:], resolution=300.0, quality=92)
           print(f"✅ Contact sheet PDF saved: {pdf_path} ({total_pages} pages)")
 
@@ -430,7 +435,7 @@ jobs:
             echo "RELEASE_URL=${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG" >> $GITHUB_ENV
             # মেইন ফাইলের ডাইরেক্ট ডাউনলোড লিংক (ক্লিক করলেই ডাউনলোড শুরু হবে)
             case "$MODE" in
-              grid)  MAIN_FILE="contact_sheet_grid.pdf" ;;
+              grid)  MAIN_FILE="$PDF_NAME" ;;
               draft) MAIN_FILE="${PROJECT_NAME}_draft.mp4" ;;
               full)  MAIN_FILE="${PROJECT_NAME}_full.mp4" ;;
             esac
