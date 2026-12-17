@@ -1,3 +1,13 @@
+# v10: বসের যাচাইয়ে v9 GitHub-এ প্রমাণিত — checkout ~1s, একই ZIP grid PDF
+# 1m52s (আগে parallel 5m22s / এক মেশিন 2m19s)। v10-এ শুধু দুটো বদল:
+#  - শেষের "Upload Output Artifact" ধাপ বাদ (grid-join + join দুই জায়গাতেই)।
+#    ফাইনাল ফাইল শুধু GitHub Release-এ যাবে, artifact-এ দ্বিতীয় কপি নয়।
+#    ভেতরের chunk artifact (grid-stills-*, chunk-*) আগের মতোই আছে — ওগুলো
+#    মেশিন থেকে মেশিনে ফাইল পৌঁছে দেওয়ার ব্যবস্থা, বাদ দিলে join ভেঙে যাবে।
+#  - chunks default 6 -> 10, অপশনে 15 ও 20 যোগ (1/2/4/6/8/10/15/20)।
+#    grid-join-এর release parallel upload-ও xargs -P 6 -> -P 10।
+# বাকি সব v9-এর হুবহু: sparse checkout, cache, font lock, PDF-এর নাম
+# ZIP-এর নামে, Release contents, Telegram।
 # v8-parallel-cached: v7-এর হুবহু আচরণ, শুধু setup overhead কমানো হয়েছে।
 # বসের মাপা সমস্যা: একই প্রজেক্ট grid PDF এক মেশিনে (v5) 2m19s, v7 parallel-এ
 # 4m20s — প্রতিটা matrix মেশিনে npm install + Remotion browser download-এর
@@ -51,7 +61,7 @@ on:
       chunks:
         description: 'কয়টা মেশিনে ভাগ করে রেন্ডার হবে (grid/draft/full — সব মোডেই কাজ করে)'
         required: true
-        default: '6'
+        default: '10'
         type: choice
         options:
           - '1'
@@ -60,6 +70,8 @@ on:
           - '6'
           - '8'
           - '10'
+          - '15'
+          - '20'
 
 permissions:
   contents: write
@@ -239,7 +251,7 @@ jobs:
                   total_frames = int(math.ceil(max(ends) * fps))
           if not total_frames:
               raise SystemExit("total frames not found: no durationInFrames in Root.tsx and no endSec in fullData.ts")
-          wanted = int(os.environ.get("CHUNKS_INPUT") or "6")
+          wanted = int(os.environ.get("CHUNKS_INPUT") or "10")
           if os.environ.get("MODE_INPUT") == "grid":
               wanted = 1
           eff = max(1, min(wanted, total_frames))
@@ -280,7 +292,7 @@ jobs:
               total_shots = len(shots_list)
               if total_shots < 1:
                   raise SystemExit("no shots found in src/fullData.ts")
-              wanted_grid = int(os.environ.get("CHUNKS_INPUT") or "6")
+              wanted_grid = int(os.environ.get("CHUNKS_INPUT") or "10")
               # শট chunks-এর চেয়ে কম হলে chunk সংখ্যা শট সংখ্যায় নেমে আসে (খালি মেশিন নয়)
               grid_eff = max(1, min(wanted_grid, total_shots))
               g_base, g_rem = divmod(total_shots, grid_eff)
@@ -846,15 +858,6 @@ jobs:
                   zf.write(img_path, os.path.basename(img_path))
           print(f"✅ stills.zip saved: {zip_path} ({len(rendered)} JPGs)")
           EOF
-      - name: Upload Output Artifact
-        if: ${{ needs.grid-chunk.result == 'success' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ needs.prepare.outputs.project_name }}-${{ github.event.inputs.mode }}
-          path: |
-            out/*.pdf
-            out/stills/*.jpg
-          retention-days: 7
       - name: Publish to GitHub Release (Easy Mobile Download)
         if: ${{ needs.grid-chunk.result == 'success' }}
         env:
@@ -893,12 +896,12 @@ jobs:
                 ZIP_ARG="out/stills.zip"
                 echo "STILLS_ZIP_URL=${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG/stills.zip" >> $GITHUB_ENV
               fi
-              # v9: parallel upload (আগে একে একে 72 JPG + stills.zip-এ মাপা
-              # 84s লেগেছিল)। 6টা করে একসাথে; প্রতিটার সফল/ব্যর্থ গোনা হয়,
+              # v9/v10: parallel upload (আগে একে একে 72 JPG + stills.zip-এ মাপা
+              # 84s লেগেছিল)। 10টা করে একসাথে; প্রতিটার সফল/ব্যর্থ গোনা হয়,
               # একটা ব্যর্থ হলেও বাকিগুলো থামে না, শেষে সতর্কবার্তা যায়।
               UPLOAD_LIST=$(printf '%s\n' out/stills/*.jpg ${ZIP_ARG:+$ZIP_ARG})
               TOTAL_UP=$(printf '%s\n' "$UPLOAD_LIST" | wc -l)
-              RESULTS=$(printf '%s\n' "$UPLOAD_LIST" | xargs -P 6 -I{} sh -c 'if gh release upload "$1" "$2" --clobber >/dev/null 2>&1; then echo OK; else echo "FAIL $2"; fi' _ "$TAG" {})
+              RESULTS=$(printf '%s\n' "$UPLOAD_LIST" | xargs -P 10 -I{} sh -c 'if gh release upload "$1" "$2" --clobber >/dev/null 2>&1; then echo OK; else echo "FAIL $2"; fi' _ "$TAG" {})
               OK_COUNT=$(printf '%s\n' "$RESULTS" | grep -c '^OK$' || true)
               if [ "$OK_COUNT" -eq "$TOTAL_UP" ]; then
                 echo "✅ $STILLS_COUNT JPG + stills.zip রিলিজে আপলোড হয়েছে ($OK_COUNT/$TOTAL_UP)"
@@ -1437,13 +1440,6 @@ jobs:
           print("✅ দৈর্ঘ্য ঠিক আছে")
           PYEOF
 
-      - name: Upload Output Artifact
-        if: ${{ needs.render.result == 'success' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ needs.prepare.outputs.project_name }}-${{ github.event.inputs.mode }}
-          path: out/*.mp4
-          retention-days: 7
 
       - name: Publish to GitHub Release (Easy Mobile Download)
         if: ${{ needs.render.result == 'success' }}
