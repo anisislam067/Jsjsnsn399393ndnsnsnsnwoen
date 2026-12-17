@@ -1,9 +1,34 @@
-# v7-parallel-grid: draft/full রেন্ডার v6-এর মতোই কয়েকটা মেশিনে ভাগ হয়ে চলে (matrix jobs),
-# শেষে join job ffmpeg দিয়ে জোড়া দেয়। grid/PDF-এর still-ও এখন একই chunks সংখ্যক
-# মেশিনে ভাগ হয়ে বানানো হয় (grid-chunk), শেষে grid-join সব still শটের ক্রমে সাজিয়ে
-# আগের মতোই contact-sheet PDF বানায় — PDF-এর নাম ZIP-এর নামেই (`<zip-base>.pdf`)।
-# Repo public বলে GitHub Actions মিনিট আনলিমিটেড — তাই parallel-এ বাড়তি খরচ নেই।
-# সতর্কতা: এই ফাইল GitHub-এ এখনো পরীক্ষা হয়নি; প্রথম রানেই যাচাই হবে।
+# v8-parallel-cached: v7-এর হুবহু আচরণ, শুধু setup overhead কমানো হয়েছে।
+# বসের মাপা সমস্যা: একই প্রজেক্ট grid PDF এক মেশিনে (v5) 2m19s, v7 parallel-এ
+# 4m20s — প্রতিটা matrix মেশিনে npm install + Remotion browser download-এর
+# setup-ই লাভ খেয়ে ফেলেছিল। v8-এ যা যোগ হয়েছে:
+#  - actions/cache: node_modules (exact hit হলে npm install পুরোপুরি skip),
+#    ~/.npm (miss হলে npm ci দ্রুত), Remotion/Playwright/Puppeteer browser cache।
+#    Cache key = prepare job-এ ZIP-এর ভেতরের package-lock.json (না থাকলে
+#    package.json) এর sha256 — তাই deps বদলালেই নতুন cache, পুরনো ভুল cache নয়।
+#  - package-lock.json থাকলে npm ci, না থাকলে npm install।
+#  - chunk job-গুলোতে checkout fetch-depth: 1 (ZIP-এর নাম prepare থেকে আসে,
+#    git history লাগে না) — repo-তে অনেক বড় ZIP থাকলে এটাও বড় সাশ্রয়।
+# সতর্কতা: প্রথম রানে cache তৈরি হবে (লাভ নেই, v7-এর মতোই সময় লাগতে পারে),
+# দ্বিতীয় রান থেকে দ্রুত হওয়ার কথা। GitHub-এ এখনো পরীক্ষা হয়নি।
+# v9-sparse: মাপা রানে (run 50106186679, grid 72 শট) দেখা গেছে প্রতিটা job-এ
+# Checkout-এই 38-48s যাচ্ছে — repo 373 MB (অনেক পুরনো story ZIP জমেছে),
+# প্রতিটা মেশিন পুরো repo ডাউনলোড করছিল। v9-এ যা বদলেছে (আচরণ হুবহু একই):
+#  - prepare: blobless checkout (filter: blob:none, fetch-depth: 0) + sparse
+#    শুধু template/ — git history-র ফাইলের নাম পাওয়া যায়, কিন্তু কোনো ফাইলের
+#    ভেতরের ডেটা নামে না। ZIP বাছাইয়ের পর শুধু ওই একটা ZIP-ই নামানো হয়।
+#    (prepare shared_assets পড়ে না — শুধু public/-এ কপি করত, কোনো output-এ
+#    কাজে লাগে না — তাই ওটা prepare-এ নামানোই হয় না।)
+#  - grid-chunk / render chunk: sparse-checkout (non-cone) শুধু বাছাই করা ZIP
+#    + template/ + shared_assets/, fetch-depth: 1, filter: blob:none।
+#    Cone mode ব্যবহার করা হয়নি — cone mode-এ root-এর সব ফাইল এমনিতেই আসে,
+#    মানে সব পুরনো ZIP-ও নেমে যেত।
+#  - grid-join / join: checkout-ই নেই। ওরা শুধু artifact + gh release নিয়ে
+#    কাজ করে; gh-কে repo চেনাতে GH_REPO env দেওয়া হয়েছে।
+#  - grid-join-এর release upload parallel (xargs -P 6): 72 JPG + stills.zip
+#    একে একে আপলোডে মাপা 84s লেগেছিল।
+# সতর্কতা: GitHub-এ এখনো পরীক্ষা হয়নি। প্রথম রানে cache তৈরি হবে (v8-এর
+# মতোই), checkout-এর লাভ প্রথম রান থেকেই পাওয়ার কথা।
 name: Render Sepia Remotion Video
 
 on:
@@ -62,11 +87,22 @@ jobs:
       grid_chunk_count: ${{ steps.detect.outputs.grid_chunk_count }}
       grid_chunks_json: ${{ steps.detect.outputs.grid_chunks_json }}
       start_ts: ${{ steps.starttime.outputs.start_ts }}
+      deps_hash: ${{ steps.detect.outputs.deps_hash }}
+      has_lock: ${{ steps.detect.outputs.has_lock }}
     steps:
-      - name: Checkout Repository
+      - name: Checkout Repository (blobless + sparse, শুধু template)
         uses: actions/checkout@v4
         with:
+          # v9: পুরো git history লাগে ZIP বাছাইয়ের জন্য (ফাইলের নাম), কিন্তু
+          # কোনো ফাইলের ভেতরের ডেটা (blob) নামবে না — repo 373 MB হলেও
+          # checkout কয়েক সেকেন্ডে শেষ হওয়ার কথা। Working tree-তে শুধু
+          # template/ থাকবে (Root.tsx/package.json inject-এর জন্য লাগতে পারে);
+          # বাছাই করা ZIP-টা পরে আলাদা করে নামানো হয় (নিচের ধাপে)।
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /template/
       - name: Record Start Time
         id: starttime
         run: |
@@ -84,17 +120,31 @@ jobs:
           if [ -n "${ZIP_INPUT:-}" ]; then
             ZIP_FILE="$ZIP_INPUT"
           else
+            # v9: blobless+sparse checkout-এ ZIP ফাইলগুলো working tree-তে নেই,
+            # তাই [ -f ] দিয়ে অস্তিত্ব দেখা যাবে না — HEAD-এর tree-তে আছে কিনা
+            # দেখা হয় (git ls-tree শুধু tree পড়ে, কোনো blob নামায় না)।
             ZIP_FILE=$(git log --diff-filter=AM --name-only --pretty=format: -- '*.zip' \
               | grep -Ev '^repo_update|^(shared_assets_and_template|characters_all)\.zip$|^$' \
-              | while IFS= read -r f; do [ -f "$f" ] && echo "$f" && break; done)
+              | while IFS= read -r f; do [ -n "$(git ls-tree HEAD -- "$f")" ] && echo "$f" && break; done)
             if [ -z "$ZIP_FILE" ]; then
-              ZIP_FILE=$(ls -t *.zip 2>/dev/null | grep -v '^repo_update' | head -n 1 || true)
+              # Fallback (আগে ছিল ls -t *.zip — sparse tree-তে সেটা চলবে না):
+              # HEAD-এ থাকা root ZIP-গুলোর প্রথমটা।
+              ZIP_FILE=$(git ls-tree --name-only HEAD | grep -i '\.zip$' | grep -v '^repo_update' | head -n 1 || true)
             fi
           fi
 
-          if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
+          if [ -z "$ZIP_FILE" ] || [ -z "$(git ls-tree HEAD -- "$ZIP_FILE")" ]; then
             echo "❌ কোনো স্টোরি ZIP ফাইল পাওয়া যায়নি!"
             exit 1
+          fi
+
+          # v9: শুধু বাছাই করা ZIP-টার blob নামানো হয় (partial clone থেকে
+          # git নিজে promisor remote থেকে এনে দেয়)। ZIP subfolder-এ থাকলেও
+          # চলবে — আগে ফোল্ডারটা বানিয়ে নেওয়া হয়।
+          if [ ! -f "$ZIP_FILE" ]; then
+            mkdir -p "$(dirname "$ZIP_FILE")"
+            git cat-file blob "HEAD:$ZIP_FILE" > "$ZIP_FILE"
+            echo "⬇️ শুধু বাছাই করা ZIP নামানো হলো: $ZIP_FILE ($(stat -c%s "$ZIP_FILE") bytes)"
           fi
 
           echo "✅ Selected ZIP: $ZIP_FILE"
@@ -247,6 +297,18 @@ jobs:
           else:
               with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
                   out.write("total_shots=0\ngrid_chunk_count=0\ngrid_chunks_json=[]\n")
+          # ---- v8: cache key-এর জন্য deps hash (template inject-এর পরের অবস্থা) ----
+          import hashlib
+          lock_path = os.path.join(os.environ["PROJECT_DIR"], "package-lock.json")
+          pkg_path = os.path.join(os.environ["PROJECT_DIR"], "package.json")
+          hash_src = lock_path if os.path.exists(lock_path) else pkg_path
+          deps_hash = "no-deps-file"
+          if os.path.exists(hash_src):
+              deps_hash = hashlib.sha256(open(hash_src, "rb").read()).hexdigest()[:32]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"deps_hash={deps_hash}\n")
+              out.write(f"has_lock={'1' if os.path.exists(lock_path) else '0'}\n")
+          print(f"Deps hash ({os.path.basename(hash_src)}): {deps_hash}")
 
           EOF
 
@@ -292,10 +354,20 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.prepare.outputs.grid_chunks_json) }}
     steps:
-      - name: Checkout Repository
+      - name: Checkout Repository (sparse, শুধু ZIP + template + shared_assets)
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          # v9: ZIP-এর নাম prepare থেকে আসে। Non-cone sparse pattern-এ শুধু
+          # ওই একটা ZIP (root-এ হোক বা subfolder-এ — pattern-এ পুরো path
+          # থাকে), template/ আর shared_assets/ নামে; বাকি সব পুরনো ZIP
+          # নামে না। Cone mode নয় — cone-এ root-এর সব ফাইল এমনিতেই আসত।
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /${{ needs.prepare.outputs.zip_file }}
+            /template/
+            /shared_assets/
       - name: Record Start Time
         run: echo "START_TS=${{ needs.prepare.outputs.start_ts }}" >> $GITHUB_ENV
       - name: Setup Node.js
@@ -554,10 +626,51 @@ jobs:
 
           print(f"✅ Composition: {comp_id} | Full: {full_w}x{full_h} | Draft/Grid: {half_w}x{half_h}")
           EOF
+      # v8 cache: node_modules exact hit হলে npm install পুরোপুরি skip।
+      # Remotion-এর browser node_modules/.remotion-এর ভেতরে থাকে, তাই
+      # node_modules cache-এ browser-ও থেকে যায়। Key-তে deps hash থাকায়
+      # package.json/lock বদলালে পুরনো cache ব্যবহার হবে না।
+      - name: Cache node_modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            _build/node_modules
+            _build/*/node_modules
+          key: node-modules-${{ runner.os }}-node20-${{ needs.prepare.outputs.deps_hash }}
+      - name: Cache npm download (~/.npm)
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-cache-${{ runner.os }}-node20-${{ needs.prepare.outputs.deps_hash }}
+          restore-keys: |
+            npm-cache-${{ runner.os }}-node20-
+      # Browser cache-এর বাড়তি সুরক্ষা: Remotion version অনুযায়ী browser
+      # node_modules/.remotion ছাড়াও এই cache ফোল্ডারগুলোর কোনোটায় থাকতে পারে।
+      - name: Cache Remotion Browser
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/puppeteer
+            ~/.cache/remotion
+          key: remotion-browser-${{ runner.os }}-${{ needs.prepare.outputs.deps_hash }}
+          restore-keys: |
+            remotion-browser-${{ runner.os }}-
       - name: Install Dependencies
         working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          NODE_MODULES_CACHE_HIT: ${{ steps.cache-node-modules.outputs.cache-hit }}
         run: |
-          npm install --no-audit --no-fund
+          if [ "$NODE_MODULES_CACHE_HIT" = "true" ] && [ -d node_modules ]; then
+            echo "✅ node_modules cache থেকে এসেছে — npm install skip"
+          elif [ -f package-lock.json ]; then
+            echo "📦 package-lock.json আছে — npm ci"
+            npm ci --no-audit --no-fund
+          else
+            echo "📦 package-lock.json নেই — npm install"
+            npm install --no-audit --no-fund
+          fi
           npx remotion browser ensure
       - name: Render Stills Chunk ${{ matrix.index }} (শট ${{ matrix.start_shot }}-${{ matrix.end_shot }})
         working-directory: ${{ env.PROJECT_DIR }}
@@ -638,9 +751,10 @@ jobs:
     needs: [prepare, grid-chunk]
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
+      # v9: এখানে checkout নেই — এই job শুধু artifact (stills/chunks) আর
+      # gh release নিয়ে কাজ করে, repo-র কোনো ফাইল পড়ে না। gh-কে repo
+      # চেনাতে publish/telegram ধাপে GH_REPO env দেওয়া আছে। এতে প্রতি
+      # join job-এ মাপা ~38s checkout বেঁচে যায়।
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -745,6 +859,7 @@ jobs:
         if: ${{ needs.grid-chunk.result == 'success' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           PROJECT_NAME: ${{ needs.prepare.outputs.project_name }}
           PDF_NAME: ${{ needs.prepare.outputs.pdf_name }}
           FULL_W: ${{ needs.prepare.outputs.full_w }}
@@ -778,15 +893,26 @@ jobs:
                 ZIP_ARG="out/stills.zip"
                 echo "STILLS_ZIP_URL=${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG/stills.zip" >> $GITHUB_ENV
               fi
-              gh release upload "$TAG" out/stills/*.jpg $ZIP_ARG --clobber \
-                && echo "✅ $STILLS_COUNT JPG + stills.zip রিলিজে আপলোড হয়েছে" \
-                || echo "⚠️ কিছু PNG আপলোড হয়নি — রিলিজ পেজে চেক করো"
+              # v9: parallel upload (আগে একে একে 72 JPG + stills.zip-এ মাপা
+              # 84s লেগেছিল)। 6টা করে একসাথে; প্রতিটার সফল/ব্যর্থ গোনা হয়,
+              # একটা ব্যর্থ হলেও বাকিগুলো থামে না, শেষে সতর্কবার্তা যায়।
+              UPLOAD_LIST=$(printf '%s\n' out/stills/*.jpg ${ZIP_ARG:+$ZIP_ARG})
+              TOTAL_UP=$(printf '%s\n' "$UPLOAD_LIST" | wc -l)
+              RESULTS=$(printf '%s\n' "$UPLOAD_LIST" | xargs -P 6 -I{} sh -c 'if gh release upload "$1" "$2" --clobber >/dev/null 2>&1; then echo OK; else echo "FAIL $2"; fi' _ "$TAG" {})
+              OK_COUNT=$(printf '%s\n' "$RESULTS" | grep -c '^OK$' || true)
+              if [ "$OK_COUNT" -eq "$TOTAL_UP" ]; then
+                echo "✅ $STILLS_COUNT JPG + stills.zip রিলিজে আপলোড হয়েছে ($OK_COUNT/$TOTAL_UP)"
+              else
+                echo "⚠️ কিছু ফাইল আপলোড হয়নি ($OK_COUNT/$TOTAL_UP সফল) — রিলিজ পেজে চেক করো"
+                printf '%s\n' "$RESULTS" | grep '^FAIL' || true
+              fi
             fi
           fi
       - name: Telegram-এ রেজাল্ট জানানো
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
@@ -901,10 +1027,20 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.prepare.outputs.chunks_json) }}
     steps:
-      - name: Checkout Repository
+      - name: Checkout Repository (sparse, শুধু ZIP + template + shared_assets)
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          # v9: ZIP-এর নাম prepare থেকে আসে। Non-cone sparse pattern-এ শুধু
+          # ওই একটা ZIP (root-এ হোক বা subfolder-এ — pattern-এ পুরো path
+          # থাকে), template/ আর shared_assets/ নামে; বাকি সব পুরনো ZIP
+          # নামে না। Cone mode নয় — cone-এ root-এর সব ফাইল এমনিতেই আসত।
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /${{ needs.prepare.outputs.zip_file }}
+            /template/
+            /shared_assets/
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -1161,10 +1297,51 @@ jobs:
 
           print(f"✅ Composition: {comp_id} | Full: {full_w}x{full_h} | Draft/Grid: {half_w}x{half_h}")
           EOF
+      # v8 cache: node_modules exact hit হলে npm install পুরোপুরি skip।
+      # Remotion-এর browser node_modules/.remotion-এর ভেতরে থাকে, তাই
+      # node_modules cache-এ browser-ও থেকে যায়। Key-তে deps hash থাকায়
+      # package.json/lock বদলালে পুরনো cache ব্যবহার হবে না।
+      - name: Cache node_modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            _build/node_modules
+            _build/*/node_modules
+          key: node-modules-${{ runner.os }}-node20-${{ needs.prepare.outputs.deps_hash }}
+      - name: Cache npm download (~/.npm)
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-cache-${{ runner.os }}-node20-${{ needs.prepare.outputs.deps_hash }}
+          restore-keys: |
+            npm-cache-${{ runner.os }}-node20-
+      # Browser cache-এর বাড়তি সুরক্ষা: Remotion version অনুযায়ী browser
+      # node_modules/.remotion ছাড়াও এই cache ফোল্ডারগুলোর কোনোটায় থাকতে পারে।
+      - name: Cache Remotion Browser
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/puppeteer
+            ~/.cache/remotion
+          key: remotion-browser-${{ runner.os }}-${{ needs.prepare.outputs.deps_hash }}
+          restore-keys: |
+            remotion-browser-${{ runner.os }}-
       - name: Install Dependencies
         working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          NODE_MODULES_CACHE_HIT: ${{ steps.cache-node-modules.outputs.cache-hit }}
         run: |
-          npm install --no-audit --no-fund
+          if [ "$NODE_MODULES_CACHE_HIT" = "true" ] && [ -d node_modules ]; then
+            echo "✅ node_modules cache থেকে এসেছে — npm install skip"
+          elif [ -f package-lock.json ]; then
+            echo "📦 package-lock.json আছে — npm ci"
+            npm ci --no-audit --no-fund
+          else
+            echo "📦 package-lock.json নেই — npm install"
+            npm install --no-audit --no-fund
+          fi
           npx remotion browser ensure
 
       - name: Render Chunk ${{ matrix.index }} (ফ্রেম ${{ matrix.start }}-${{ matrix.end }})
@@ -1202,9 +1379,10 @@ jobs:
     needs: [prepare, render]
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
+      # v9: এখানে checkout নেই — এই job শুধু artifact (stills/chunks) আর
+      # gh release নিয়ে কাজ করে, repo-র কোনো ফাইল পড়ে না। gh-কে repo
+      # চেনাতে publish/telegram ধাপে GH_REPO env দেওয়া আছে। এতে প্রতি
+      # join job-এ মাপা ~38s checkout বেঁচে যায়।
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -1271,6 +1449,7 @@ jobs:
         if: ${{ needs.render.result == 'success' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           PROJECT_NAME: ${{ needs.prepare.outputs.project_name }}
           FULL_W: ${{ needs.prepare.outputs.full_w }}
           FULL_H: ${{ needs.prepare.outputs.full_h }}
@@ -1296,6 +1475,7 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
