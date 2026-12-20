@@ -621,8 +621,8 @@ jobs:
           def strip_system_fontface(path):
               if not os.path.exists(path):
                   return
-              txt = open(path, encoding="utf-8").read()
-              txt = txt.replace(
+              orig = open(path, encoding="utf-8").read()
+              txt = orig.replace(
                   "const families = ['SFAKaiumFont', 'Li Kaium Simanto Unicode'];",
                   "const families = ['SFAKaiumFont'];"
               )
@@ -632,18 +632,49 @@ jobs:
               )
               lines = txt.splitlines()
               out_lines = []
-              skip = False
-              for i, ln in enumerate(lines):
-                  if "@font-face" in ln and i + 1 < len(lines) and "'Li Kaium Simanto Unicode'" in lines[i + 1]:
-                      skip = True
-                      continue
-                  if skip:
-                      if ln.strip() == "}":
-                          skip = False
-                      continue
+              removed = 0
+              i = 0
+              while i < len(lines):
+                  ln = lines[i]
+                  s = ln.strip()
+                  # শুধু আসল multi-line CSS @font-face ব্লক: লাইনটা "@font-face {" জাতীয়,
+                  # কোনো backtick/quote নেই (single-line template string হলে ছোঁয়া যাবে না)
+                  is_block_start = (
+                      s.startswith("@font-face")
+                      and s.endswith("{")
+                      and "`" not in ln
+                      and "'" not in ln
+                      and '"' not in ln
+                  )
+                  if is_block_start:
+                      # ব্লকের শেষ "}" লাইন খোঁজা; না পেলে কিছুই কাটা যাবে না
+                      j = i + 1
+                      close = None
+                      while j < len(lines):
+                          if lines[j].strip() == "}":
+                              close = j
+                              break
+                          j += 1
+                      if close is None:
+                          print(f"⚠️ @font-face ব্লকের শেষ '}}' পাওয়া যায়নি, {os.path.basename(path)} অপরিবর্তিত রাখা হলো")
+                          out_lines.append(ln)
+                          i += 1
+                          continue
+                      block = lines[i:close + 1]
+                      if any("Li Kaium Simanto Unicode" in b for b in block):
+                          removed += len(block)
+                          i = close + 1
+                          continue
                   out_lines.append(ln)
-              new_txt = "\n".join(out_lines) + "\n"
-              if new_txt != txt:
+                  i += 1
+              if removed == 0 and txt == orig:
+                  return
+              new_txt = "\n".join(out_lines) + "\n" if removed else txt
+              lost = len(orig.splitlines()) - len(new_txt.splitlines())
+              if lost > 40 or ("export" in orig and "export" not in new_txt):
+                  print(f"⚠️ strip-এ {lost} লাইন হারাচ্ছিল, {os.path.basename(path)}-এর আসল ফাইলই রাখা হলো")
+                  return
+              if new_txt != orig:
                   open(path, "w", encoding="utf-8").write(new_txt)
                   print(f"✅ Unshadowed system font in {os.path.basename(path)}")
 
@@ -1314,8 +1345,8 @@ jobs:
           def strip_system_fontface(path):
               if not os.path.exists(path):
                   return
-              txt = open(path, encoding="utf-8").read()
-              txt = txt.replace(
+              orig = open(path, encoding="utf-8").read()
+              txt = orig.replace(
                   "const families = ['SFAKaiumFont', 'Li Kaium Simanto Unicode'];",
                   "const families = ['SFAKaiumFont'];"
               )
@@ -1325,18 +1356,49 @@ jobs:
               )
               lines = txt.splitlines()
               out_lines = []
-              skip = False
-              for i, ln in enumerate(lines):
-                  if "@font-face" in ln and i + 1 < len(lines) and "'Li Kaium Simanto Unicode'" in lines[i + 1]:
-                      skip = True
-                      continue
-                  if skip:
-                      if ln.strip() == "}":
-                          skip = False
-                      continue
+              removed = 0
+              i = 0
+              while i < len(lines):
+                  ln = lines[i]
+                  s = ln.strip()
+                  # শুধু আসল multi-line CSS @font-face ব্লক: লাইনটা "@font-face {" জাতীয়,
+                  # কোনো backtick/quote নেই (single-line template string হলে ছোঁয়া যাবে না)
+                  is_block_start = (
+                      s.startswith("@font-face")
+                      and s.endswith("{")
+                      and "`" not in ln
+                      and "'" not in ln
+                      and '"' not in ln
+                  )
+                  if is_block_start:
+                      # ব্লকের শেষ "}" লাইন খোঁজা; না পেলে কিছুই কাটা যাবে না
+                      j = i + 1
+                      close = None
+                      while j < len(lines):
+                          if lines[j].strip() == "}":
+                              close = j
+                              break
+                          j += 1
+                      if close is None:
+                          print(f"⚠️ @font-face ব্লকের শেষ '}}' পাওয়া যায়নি, {os.path.basename(path)} অপরিবর্তিত রাখা হলো")
+                          out_lines.append(ln)
+                          i += 1
+                          continue
+                      block = lines[i:close + 1]
+                      if any("Li Kaium Simanto Unicode" in b for b in block):
+                          removed += len(block)
+                          i = close + 1
+                          continue
                   out_lines.append(ln)
-              new_txt = "\n".join(out_lines) + "\n"
-              if new_txt != txt:
+                  i += 1
+              if removed == 0 and txt == orig:
+                  return
+              new_txt = "\n".join(out_lines) + "\n" if removed else txt
+              lost = len(orig.splitlines()) - len(new_txt.splitlines())
+              if lost > 40 or ("export" in orig and "export" not in new_txt):
+                  print(f"⚠️ strip-এ {lost} লাইন হারাচ্ছিল, {os.path.basename(path)}-এর আসল ফাইলই রাখা হলো")
+                  return
+              if new_txt != orig:
                   open(path, "w", encoding="utf-8").write(new_txt)
                   print(f"✅ Unshadowed system font in {os.path.basename(path)}")
 
