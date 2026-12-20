@@ -177,6 +177,32 @@ jobs:
             PROJECT_NAME=$(basename "$ZIP_FILE" .zip)
           fi
 
+          # v11: PROJECT_NAME নিরাপদ করা — ZIP নামে স্পেস/বন্ধনী থাকলে
+          # (যেমন "ferar_dorja_part1_remotion (1)") git tag-এ স্পেস/বন্ধনী
+          # চলবে না বলে gh release create ব্যর্থ হতো (মাপা: run 50591831109,
+          # সব chunk সফল, শুধু join ব্যর্থ)। তাই A-Za-z0-9._- ছাড়া সব অক্ষর
+          # "_" হয়ে যায়, পরপর "_" একটা হয়, শুরু/শেষের ._- কাটে। পুরোপুরি
+          # খালি হয়ে গেলে (যেমন পুরো বাংলা নাম) fallback "story"।
+          sanitize_name() {
+            local s
+            s=$(printf '%s' "$1" | sed -E 's/[^A-Za-z0-9._-]+/_/g; s/_{2,}/_/g; s/\.{2,}/./g; s/^[._-]+//; s/[._-]+$//; s/\.lock$//')
+            case "$s" in
+              *[A-Za-z0-9]*) ;;
+              *) s="story" ;;
+            esac
+            # বাংলা নামে শুধু "v3"-এর মতো ছোট টুকরো বাঁচলে অর্থহীন tag হয়,
+            # তাই সামনে story_ বসে (যেমন story_v3)।
+            if [ "${#s}" -le 3 ] && [ "${#1}" -gt 10 ]; then
+              s="story_$s"
+            fi
+            printf '%s' "$s"
+          }
+          PROJECT_NAME_RAW="$PROJECT_NAME"
+          PROJECT_NAME=$(sanitize_name "$PROJECT_NAME")
+          if [ "$PROJECT_NAME" != "$PROJECT_NAME_RAW" ]; then
+            echo "🧹 PROJECT_NAME নিরাপদ করা হলো: '$PROJECT_NAME_RAW' -> '$PROJECT_NAME' (tag/ফাইলের নামের জন্য; PDF-এর নাম ZIP-এর নামেই থাকবে)"
+          fi
+
           ZIP_BASE=$(basename "$ZIP_FILE" .zip)
           PDF_NAME="${ZIP_BASE}.pdf"
           echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
@@ -427,6 +453,32 @@ jobs:
           else
             PROJECT_DIR="_build"
             PROJECT_NAME=$(basename "$ZIP_FILE" .zip)
+          fi
+
+          # v11: PROJECT_NAME নিরাপদ করা — ZIP নামে স্পেস/বন্ধনী থাকলে
+          # (যেমন "ferar_dorja_part1_remotion (1)") git tag-এ স্পেস/বন্ধনী
+          # চলবে না বলে gh release create ব্যর্থ হতো (মাপা: run 50591831109,
+          # সব chunk সফল, শুধু join ব্যর্থ)। তাই A-Za-z0-9._- ছাড়া সব অক্ষর
+          # "_" হয়ে যায়, পরপর "_" একটা হয়, শুরু/শেষের ._- কাটে। পুরোপুরি
+          # খালি হয়ে গেলে (যেমন পুরো বাংলা নাম) fallback "story"।
+          sanitize_name() {
+            local s
+            s=$(printf '%s' "$1" | sed -E 's/[^A-Za-z0-9._-]+/_/g; s/_{2,}/_/g; s/\.{2,}/./g; s/^[._-]+//; s/[._-]+$//; s/\.lock$//')
+            case "$s" in
+              *[A-Za-z0-9]*) ;;
+              *) s="story" ;;
+            esac
+            # বাংলা নামে শুধু "v3"-এর মতো ছোট টুকরো বাঁচলে অর্থহীন tag হয়,
+            # তাই সামনে story_ বসে (যেমন story_v3)।
+            if [ "${#s}" -le 3 ] && [ "${#1}" -gt 10 ]; then
+              s="story_$s"
+            fi
+            printf '%s' "$s"
+          }
+          PROJECT_NAME_RAW="$PROJECT_NAME"
+          PROJECT_NAME=$(sanitize_name "$PROJECT_NAME")
+          if [ "$PROJECT_NAME" != "$PROJECT_NAME_RAW" ]; then
+            echo "🧹 PROJECT_NAME নিরাপদ করা হলো: '$PROJECT_NAME_RAW' -> '$PROJECT_NAME' (tag/ফাইলের নামের জন্য; PDF-এর নাম ZIP-এর নামেই থাকবে)"
           fi
 
           ZIP_BASE=$(basename "$ZIP_FILE" .zip)
@@ -870,7 +922,10 @@ jobs:
         run: |
           TAG="${PROJECT_NAME}-${{ github.event.inputs.mode }}-$(date +%Y%m%d-%H%M)"
           MODE="${{ github.event.inputs.mode }}"
-          FILES=$(ls out/*.pdf 2>/dev/null || true)
+          # v11: array — PDF-এর নামে স্পেস থাকলে $FILES word-split হয়ে
+          # gh release create ভেঙে যেত; glob array-তে নাম অক্ষত থাকে।
+          shopt -s nullglob
+          PDF_FILES=(out/*.pdf)
           # Grid মোড: স্টিল JPG-র সংখ্যা (রিলিজ নোট + টেলিগ্রামের জন্য)
           STILLS_COUNT=0
           if [ "$MODE" = "grid" ] && [ -d "out/stills" ]; then
@@ -879,15 +934,17 @@ jobs:
           fi
           NOTES="Rendered automatically in $MODE mode (${FULL_W}x${FULL_H}), ${{ needs.prepare.outputs.grid_chunk_count }} parallel chunk(s) joined."
           [ "$STILLS_COUNT" -gt 0 ] && NOTES="$NOTES Includes $STILLS_COUNT still JPGs + stills.zip."
-          if [ -n "$FILES" ]; then
-            gh release create "$TAG" $FILES --title "$TAG" --notes "$NOTES"
+          if [ "${#PDF_FILES[@]}" -gt 0 ]; then
+            gh release create "$TAG" "${PDF_FILES[@]}" --title "$TAG" --notes "$NOTES"
             echo "✅ Published Release: $TAG"
             echo "RELEASE_TAG=$TAG" >> $GITHUB_ENV
             echo "RELEASE_URL=${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG" >> $GITHUB_ENV
             # মেইন ফাইলের ডাইরেক্ট ডাউনলোড লিংক (ক্লিক করলেই ডাউনলোড শুরু হবে)
             MAIN_FILE="$PDF_NAME"
             echo "MAIN_FILE=$MAIN_FILE" >> $GITHUB_ENV
-            DIRECT_FILE="${MAIN_FILE// /%20}"
+            # v11: পুরো URL-encoding (স্পেস, বন্ধনী, বাংলা অক্ষর সব) —
+            # আগে শুধু স্পেস %20 হতো, বন্ধনী/বাংলা কাঁচা থেকে যেত।
+            DIRECT_FILE=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$MAIN_FILE")
             echo "DIRECT_URL=${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG/$DIRECT_FILE" >> $GITHUB_ENV
             # Grid মোড: সব স্টিল JPG + একসাথে ZIP — সবই রিলিজে আপলোড হবে
             if [ "$STILLS_COUNT" -gt 0 ]; then
@@ -1089,6 +1146,32 @@ jobs:
           else
             PROJECT_DIR="_build"
             PROJECT_NAME=$(basename "$ZIP_FILE" .zip)
+          fi
+
+          # v11: PROJECT_NAME নিরাপদ করা — ZIP নামে স্পেস/বন্ধনী থাকলে
+          # (যেমন "ferar_dorja_part1_remotion (1)") git tag-এ স্পেস/বন্ধনী
+          # চলবে না বলে gh release create ব্যর্থ হতো (মাপা: run 50591831109,
+          # সব chunk সফল, শুধু join ব্যর্থ)। তাই A-Za-z0-9._- ছাড়া সব অক্ষর
+          # "_" হয়ে যায়, পরপর "_" একটা হয়, শুরু/শেষের ._- কাটে। পুরোপুরি
+          # খালি হয়ে গেলে (যেমন পুরো বাংলা নাম) fallback "story"।
+          sanitize_name() {
+            local s
+            s=$(printf '%s' "$1" | sed -E 's/[^A-Za-z0-9._-]+/_/g; s/_{2,}/_/g; s/\.{2,}/./g; s/^[._-]+//; s/[._-]+$//; s/\.lock$//')
+            case "$s" in
+              *[A-Za-z0-9]*) ;;
+              *) s="story" ;;
+            esac
+            # বাংলা নামে শুধু "v3"-এর মতো ছোট টুকরো বাঁচলে অর্থহীন tag হয়,
+            # তাই সামনে story_ বসে (যেমন story_v3)।
+            if [ "${#s}" -le 3 ] && [ "${#1}" -gt 10 ]; then
+              s="story_$s"
+            fi
+            printf '%s' "$s"
+          }
+          PROJECT_NAME_RAW="$PROJECT_NAME"
+          PROJECT_NAME=$(sanitize_name "$PROJECT_NAME")
+          if [ "$PROJECT_NAME" != "$PROJECT_NAME_RAW" ]; then
+            echo "🧹 PROJECT_NAME নিরাপদ করা হলো: '$PROJECT_NAME_RAW' -> '$PROJECT_NAME' (tag/ফাইলের নামের জন্য; PDF-এর নাম ZIP-এর নামেই থাকবে)"
           fi
 
           ZIP_BASE=$(basename "$ZIP_FILE" .zip)
@@ -1452,10 +1535,11 @@ jobs:
         run: |
           TAG="${PROJECT_NAME}-${{ github.event.inputs.mode }}-$(date +%Y%m%d-%H%M)"
           MODE="${{ github.event.inputs.mode }}"
-          FILES=$(ls out/*.mp4 2>/dev/null || true)
+          shopt -s nullglob
+          MP4_FILES=(out/*.mp4)
           NOTES="Rendered automatically in $MODE mode (${FULL_W}x${FULL_H}), ${{ needs.prepare.outputs.chunk_count }} parallel chunk(s) joined."
-          if [ -n "$FILES" ]; then
-            gh release create "$TAG" $FILES --title "$TAG" --notes "$NOTES"
+          if [ "${#MP4_FILES[@]}" -gt 0 ]; then
+            gh release create "$TAG" "${MP4_FILES[@]}" --title "$TAG" --notes "$NOTES"
             echo "✅ Published Release: $TAG"
             echo "RELEASE_TAG=$TAG" >> $GITHUB_ENV
             echo "RELEASE_URL=${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG" >> $GITHUB_ENV
@@ -1464,7 +1548,9 @@ jobs:
               full)  MAIN_FILE="${PROJECT_NAME}_full.mp4" ;;
             esac
             echo "MAIN_FILE=$MAIN_FILE" >> $GITHUB_ENV
-            DIRECT_FILE="${MAIN_FILE// /%20}"
+            # v11: পুরো URL-encoding (স্পেস, বন্ধনী, বাংলা অক্ষর সব) —
+            # আগে শুধু স্পেস %20 হতো, বন্ধনী/বাংলা কাঁচা থেকে যেত।
+            DIRECT_FILE=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$MAIN_FILE")
             echo "DIRECT_URL=${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG/$DIRECT_FILE" >> $GITHUB_ENV
           fi
       - name: Telegram-এ রেজাল্ট জানানো
