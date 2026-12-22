@@ -1029,6 +1029,7 @@ jobs:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           RUN_ID: ${{ github.run_id }}
+          ZIP_FILE: ${{ needs.prepare.outputs.zip_file }}
           GH_TOKEN_WF: ${{ github.token }}
           GH_REPO_WF: ${{ github.repository }}
         run: |
@@ -1124,6 +1125,19 @@ jobs:
                   last.append({"text": "📋 লগ", "url": run_url})
               if last:
                   rows.append(last)
+              # v14: ফুল ভিডিও হলে চতুর্থ বাটন — বটের callback (upz:<zipHash>),
+              # চাপলেই এই রানের ZIPটা ZIP গ্রুপে (গ্রুপ ১) চলে যাবে।
+              # zipHash বটের worker.js-এর FNV-1a (UTF-16 code unit ধরে) হুবহু।
+              if mode == "full":
+                  _zip = os.environ.get("ZIP_FILE", "") or ((_match[0].get("zip") if _match else "") or "")
+                  if _zip:
+                      _h = 0x811c9dc5
+                      _b = _zip.encode("utf-16-be")
+                      for _i in range(0, len(_b), 2):
+                          _h ^= (_b[_i] << 8) | _b[_i + 1]
+                          _h = (_h * 0x01000193) & 0xFFFFFFFF
+                      rows.append([{"text": "📤 আপলোড — ZIP গ্রুপে পাঠাও",
+                                    "callback_data": "upz:%08x" % _h}])
           else:
               run_url = os.environ.get("RUN_URL", "")
               if run_url:
@@ -1667,6 +1681,7 @@ jobs:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           RUN_ID: ${{ github.run_id }}
+          ZIP_FILE: ${{ needs.prepare.outputs.zip_file }}
           GH_TOKEN_WF: ${{ github.token }}
           GH_REPO_WF: ${{ github.repository }}
         run: |
@@ -1762,6 +1777,19 @@ jobs:
                   last.append({"text": "📋 লগ", "url": run_url})
               if last:
                   rows.append(last)
+              # v14: ফুল ভিডিও হলে চতুর্থ বাটন — বটের callback (upz:<zipHash>),
+              # চাপলেই এই রানের ZIPটা ZIP গ্রুপে (গ্রুপ ১) চলে যাবে।
+              # zipHash বটের worker.js-এর FNV-1a (UTF-16 code unit ধরে) হুবহু।
+              if mode == "full":
+                  _zip = os.environ.get("ZIP_FILE", "") or ((_match[0].get("zip") if _match else "") or "")
+                  if _zip:
+                      _h = 0x811c9dc5
+                      _b = _zip.encode("utf-16-be")
+                      for _i in range(0, len(_b), 2):
+                          _h ^= (_b[_i] << 8) | _b[_i + 1]
+                          _h = (_h * 0x01000193) & 0xFFFFFFFF
+                      rows.append([{"text": "📤 আপলোড — ZIP গ্রুপে পাঠাও",
+                                    "callback_data": "upz:%08x" % _h}])
           else:
               run_url = os.environ.get("RUN_URL", "")
               if run_url:
