@@ -9,6 +9,14 @@
       "chat_id": -1005788300892,
       "t0": 1797949936262,
       "notified": false
+    },
+    {
+      "run_id": "51083501039",
+      "mode": "full",
+      "zip": "selai_machiner_khata_part1_v5_ready.zip",
+      "chat_id": -1005788300892,
+      "t0": 1797949995196,
+      "notified": false
     }
   ]
 }
