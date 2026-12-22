@@ -1,0 +1,1783 @@
+# v10: বসের যাচাইয়ে v9 GitHub-এ প্রমাণিত — checkout ~1s, একই ZIP grid PDF
+# 1m52s (আগে parallel 5m22s / এক মেশিন 2m19s)। v10-এ শুধু দুটো বদল:
+#  - শেষের "Upload Output Artifact" ধাপ বাদ (grid-join + join দুই জায়গাতেই)।
+#    ফাইনাল ফাইল শুধু GitHub Release-এ যাবে, artifact-এ দ্বিতীয় কপি নয়।
+#    ভেতরের chunk artifact (grid-stills-*, chunk-*) আগের মতোই আছে — ওগুলো
+#    মেশিন থেকে মেশিনে ফাইল পৌঁছে দেওয়ার ব্যবস্থা, বাদ দিলে join ভেঙে যাবে।
+#  - chunks default 6 -> 10, অপশনে 15 ও 20 যোগ (1/2/4/6/8/10/15/20)।
+#    grid-join-এর release parallel upload-ও xargs -P 6 -> -P 10।
+# বাকি সব v9-এর হুবহু: sparse checkout, cache, font lock, PDF-এর নাম
+# ZIP-এর নামে, Release contents, Telegram।
+# v8-parallel-cached: v7-এর হুবহু আচরণ, শুধু setup overhead কমানো হয়েছে।
+# বসের মাপা সমস্যা: একই প্রজেক্ট grid PDF এক মেশিনে (v5) 2m19s, v7 parallel-এ
+# 4m20s — প্রতিটা matrix মেশিনে npm install + Remotion browser download-এর
+# setup-ই লাভ খেয়ে ফেলেছিল। v8-এ যা যোগ হয়েছে:
+#  - actions/cache: node_modules (exact hit হলে npm install পুরোপুরি skip),
+#    ~/.npm (miss হলে npm ci দ্রুত), Remotion/Playwright/Puppeteer browser cache।
+#    Cache key = prepare job-এ ZIP-এর ভেতরের package-lock.json (না থাকলে
+#    package.json) এর sha256 — তাই deps বদলালেই নতুন cache, পুরনো ভুল cache নয়।
+#  - package-lock.json থাকলে npm ci, না থাকলে npm install।
+#  - chunk job-গুলোতে checkout fetch-depth: 1 (ZIP-এর নাম prepare থেকে আসে,
+#    git history লাগে না) — repo-তে অনেক বড় ZIP থাকলে এটাও বড় সাশ্রয়।
+# সতর্কতা: প্রথম রানে cache তৈরি হবে (লাভ নেই, v7-এর মতোই সময় লাগতে পারে),
+# দ্বিতীয় রান থেকে দ্রুত হওয়ার কথা। GitHub-এ এখনো পরীক্ষা হয়নি।
+# v9-sparse: মাপা রানে (run 50106186679, grid 72 শট) দেখা গেছে প্রতিটা job-এ
+# Checkout-এই 38-48s যাচ্ছে — repo 373 MB (অনেক পুরনো story ZIP জমেছে),
+# প্রতিটা মেশিন পুরো repo ডাউনলোড করছিল। v9-এ যা বদলেছে (আচরণ হুবহু একই):
+#  - prepare: blobless checkout (filter: blob:none, fetch-depth: 0) + sparse
+#    শুধু template/ — git history-র ফাইলের নাম পাওয়া যায়, কিন্তু কোনো ফাইলের
+#    ভেতরের ডেটা নামে না। ZIP বাছাইয়ের পর শুধু ওই একটা ZIP-ই নামানো হয়।
+#    (prepare shared_assets পড়ে না — শুধু public/-এ কপি করত, কোনো output-এ
+#    কাজে লাগে না — তাই ওটা prepare-এ নামানোই হয় না।)
+#  - grid-chunk / render chunk: sparse-checkout (non-cone) শুধু বাছাই করা ZIP
+#    + template/ + shared_assets/, fetch-depth: 1, filter: blob:none।
+#    Cone mode ব্যবহার করা হয়নি — cone mode-এ root-এর সব ফাইল এমনিতেই আসে,
+#    মানে সব পুরনো ZIP-ও নেমে যেত।
+#  - grid-join / join: checkout-ই নেই। ওরা শুধু artifact + gh release নিয়ে
+#    কাজ করে; gh-কে repo চেনাতে GH_REPO env দেওয়া হয়েছে।
+#  - grid-join-এর release upload parallel (xargs -P 6): 72 JPG + stills.zip
+#    একে একে আপলোডে মাপা 84s লেগেছিল।
+# সতর্কতা: GitHub-এ এখনো পরীক্ষা হয়নি। প্রথম রানে cache তৈরি হবে (v8-এর
+# মতোই), checkout-এর লাভ প্রথম রান থেকেই পাওয়ার কথা।
+name: Render Sepia Remotion Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'রেন্ডার মোড সিলেক্ট করুন (grid / draft / full)'
+        required: true
+        default: 'grid'
+        type: choice
+        options:
+          - grid
+          - draft
+          - full
+      zip_file:
+        description: 'নির্দিষ্ট ZIP ফাইলের নাম (ফাঁকা রাখলে সবচেয়ে নতুন .zip নিবে)'
+        required: false
+        default: ''
+        type: string
+      chunks:
+        description: 'কয়টা মেশিনে ভাগ করে রেন্ডার হবে (grid/draft/full — সব মোডেই কাজ করে)'
+        required: true
+        default: '10'
+        type: choice
+        options:
+          - '1'
+          - '2'
+          - '4'
+          - '6'
+          - '8'
+          - '10'
+          - '15'
+          - '20'
+
+permissions:
+  contents: write
+
+jobs:
+  # ১) ZIP/প্রজেক্ট/composition/মোট ফ্রেম বের করে বাকি job-গুলোকে দেয়
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      zip_file: ${{ steps.findzip.outputs.zip_file }}
+      project_dir: ${{ steps.findzip.outputs.project_dir }}
+      project_name: ${{ steps.findzip.outputs.project_name }}
+      zip_base: ${{ steps.findzip.outputs.zip_base }}
+      pdf_name: ${{ steps.findzip.outputs.pdf_name }}
+      comp_id: ${{ steps.detect.outputs.comp_id }}
+      full_w: ${{ steps.detect.outputs.full_w }}
+      full_h: ${{ steps.detect.outputs.full_h }}
+      half_w: ${{ steps.detect.outputs.half_w }}
+      half_h: ${{ steps.detect.outputs.half_h }}
+      fps: ${{ steps.detect.outputs.fps }}
+      total_frames: ${{ steps.detect.outputs.total_frames }}
+      chunk_count: ${{ steps.detect.outputs.chunk_count }}
+      chunks_json: ${{ steps.detect.outputs.chunks_json }}
+      total_shots: ${{ steps.detect.outputs.total_shots }}
+      grid_chunk_count: ${{ steps.detect.outputs.grid_chunk_count }}
+      grid_chunks_json: ${{ steps.detect.outputs.grid_chunks_json }}
+      start_ts: ${{ steps.starttime.outputs.start_ts }}
+      deps_hash: ${{ steps.detect.outputs.deps_hash }}
+      has_lock: ${{ steps.detect.outputs.has_lock }}
+    steps:
+      - name: Checkout Repository (blobless + sparse, শুধু template)
+        uses: actions/checkout@v4
+        with:
+          # v9: পুরো git history লাগে ZIP বাছাইয়ের জন্য (ফাইলের নাম), কিন্তু
+          # কোনো ফাইলের ভেতরের ডেটা (blob) নামবে না — repo 373 MB হলেও
+          # checkout কয়েক সেকেন্ডে শেষ হওয়ার কথা। Working tree-তে শুধু
+          # template/ থাকবে (Root.tsx/package.json inject-এর জন্য লাগতে পারে);
+          # বাছাই করা ZIP-টা পরে আলাদা করে নামানো হয় (নিচের ধাপে)।
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /template/
+      - name: Record Start Time
+        id: starttime
+        run: |
+          echo "START_TS=$(date +%s)" >> $GITHUB_ENV
+          echo "start_ts=$(date +%s)" >> $GITHUB_OUTPUT
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Find & Unzip Latest Story ZIP (লক সিস্টেম)
+        id: findzip
+        env:
+          ZIP_INPUT: ${{ github.event.inputs.zip_file }}
+        run: |
+          if [ -n "${ZIP_INPUT:-}" ]; then
+            ZIP_FILE="$ZIP_INPUT"
+          else
+            # v9: blobless+sparse checkout-এ ZIP ফাইলগুলো working tree-তে নেই,
+            # তাই [ -f ] দিয়ে অস্তিত্ব দেখা যাবে না — HEAD-এর tree-তে আছে কিনা
+            # দেখা হয় (git ls-tree শুধু tree পড়ে, কোনো blob নামায় না)।
+            ZIP_FILE=$(git log --diff-filter=AM --name-only --pretty=format: -- '*.zip' \
+              | grep -Ev '^repo_update|^(shared_assets_and_template|characters_all)\.zip$|^$' \
+              | while IFS= read -r f; do [ -n "$(git ls-tree HEAD -- "$f")" ] && echo "$f" && break; done)
+            if [ -z "$ZIP_FILE" ]; then
+              # Fallback (আগে ছিল ls -t *.zip — sparse tree-তে সেটা চলবে না):
+              # HEAD-এ থাকা root ZIP-গুলোর প্রথমটা।
+              ZIP_FILE=$(git ls-tree --name-only HEAD | grep -i '\.zip$' | grep -v '^repo_update' | head -n 1 || true)
+            fi
+          fi
+
+          if [ -z "$ZIP_FILE" ] || [ -z "$(git ls-tree HEAD -- "$ZIP_FILE")" ]; then
+            echo "❌ কোনো স্টোরি ZIP ফাইল পাওয়া যায়নি!"
+            exit 1
+          fi
+
+          # v9: শুধু বাছাই করা ZIP-টার blob নামানো হয় (partial clone থেকে
+          # git নিজে promisor remote থেকে এনে দেয়)। ZIP subfolder-এ থাকলেও
+          # চলবে — আগে ফোল্ডারটা বানিয়ে নেওয়া হয়।
+          if [ ! -f "$ZIP_FILE" ]; then
+            mkdir -p "$(dirname "$ZIP_FILE")"
+            git cat-file blob "HEAD:$ZIP_FILE" > "$ZIP_FILE"
+            echo "⬇️ শুধু বাছাই করা ZIP নামানো হলো: $ZIP_FILE ($(stat -c%s "$ZIP_FILE") bytes)"
+          fi
+
+          echo "✅ Selected ZIP: $ZIP_FILE"
+          rm -rf _build
+          mkdir -p _build
+          unzip -q -o "$ZIP_FILE" -d _build
+
+          if [ -f "_build/package.json" ] || [ -f "_build/src/fullData.ts" ]; then
+            FIRST_DIR=""
+          else
+            FIRST_DIR=$(find _build -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          fi
+          if [ -n "$FIRST_DIR" ]; then
+            PROJECT_DIR="$FIRST_DIR"
+            PROJECT_NAME=$(basename "$FIRST_DIR")
+          else
+            PROJECT_DIR="_build"
+            PROJECT_NAME=$(basename "$ZIP_FILE" .zip)
+          fi
+
+          # v11: PROJECT_NAME নিরাপদ করা — ZIP নামে স্পেস/বন্ধনী থাকলে
+          # (যেমন "ferar_dorja_part1_remotion (1)") git tag-এ স্পেস/বন্ধনী
+          # চলবে না বলে gh release create ব্যর্থ হতো (মাপা: run 50591831109,
+          # সব chunk সফল, শুধু join ব্যর্থ)। তাই A-Za-z0-9._- ছাড়া সব অক্ষর
+          # "_" হয়ে যায়, পরপর "_" একটা হয়, শুরু/শেষের ._- কাটে। পুরোপুরি
+          # খালি হয়ে গেলে (যেমন পুরো বাংলা নাম) fallback "story"।
+          sanitize_name() {
+            local s
+            s=$(printf '%s' "$1" | sed -E 's/[^A-Za-z0-9._-]+/_/g; s/_{2,}/_/g; s/\.{2,}/./g; s/^[._-]+//; s/[._-]+$//; s/\.lock$//')
+            case "$s" in
+              *[A-Za-z0-9]*) ;;
+              *) s="story" ;;
+            esac
+            # বাংলা নামে শুধু "v3"-এর মতো ছোট টুকরো বাঁচলে অর্থহীন tag হয়,
+            # তাই সামনে story_ বসে (যেমন story_v3)।
+            if [ "${#s}" -le 3 ] && [ "${#1}" -gt 10 ]; then
+              s="story_$s"
+            fi
+            printf '%s' "$s"
+          }
+          PROJECT_NAME_RAW="$PROJECT_NAME"
+          PROJECT_NAME=$(sanitize_name "$PROJECT_NAME")
+          if [ "$PROJECT_NAME" != "$PROJECT_NAME_RAW" ]; then
+            echo "🧹 PROJECT_NAME নিরাপদ করা হলো: '$PROJECT_NAME_RAW' -> '$PROJECT_NAME' (tag/ফাইলের নামের জন্য; PDF-এর নাম ZIP-এর নামেই থাকবে)"
+          fi
+
+          ZIP_BASE=$(basename "$ZIP_FILE" .zip)
+          PDF_NAME="${ZIP_BASE}.pdf"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          echo "PROJECT_NAME=$PROJECT_NAME" >> $GITHUB_ENV
+          echo "ZIP_BASE=$ZIP_BASE" >> $GITHUB_ENV
+          echo "PDF_NAME=$PDF_NAME" >> $GITHUB_ENV
+          echo "zip_file=$ZIP_FILE" >> $GITHUB_OUTPUT
+          echo "project_dir=$PROJECT_DIR" >> $GITHUB_OUTPUT
+          echo "project_name=$PROJECT_NAME" >> $GITHUB_OUTPUT
+          echo "zip_base=$ZIP_BASE" >> $GITHUB_OUTPUT
+          echo "pdf_name=$PDF_NAME" >> $GITHUB_OUTPUT
+          echo "📄 PDF-এর নাম হবে ZIP-এর নামে: $PDF_NAME"
+          echo "✅ Detected Project Dir: $PROJECT_DIR ($PROJECT_NAME)"
+      - name: Inject Template Boilerplate & Shared Assets
+        run: |
+          mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public"
+
+          if [ -d "template" ]; then
+            rsync -a --ignore-existing template/ "$PROJECT_DIR/"
+            echo "✅ Missing template & 62-character master files injected."
+          fi
+
+          if [ -d "shared_assets" ]; then
+            rsync -a --ignore-existing shared_assets/ "$PROJECT_DIR/public/"
+            echo "✅ Original shared_assets injected into $PROJECT_DIR/public/"
+          fi
+      - name: Detect Video Resolution & Composition ID
+        id: detect
+        env:
+          MODE_INPUT: ${{ github.event.inputs.mode }}
+          CHUNKS_INPUT: ${{ github.event.inputs.chunks }}
+        run: |
+          python3 - << 'EOF'
+          import os, re
+
+          root_path = os.path.join(os.environ["PROJECT_DIR"], "src", "Root.tsx")
+          src = open(root_path, encoding="utf-8").read() if os.path.exists(root_path) else ""
+
+          m_w = re.search(r"width\s*=\s*\{\s*(\d+)\s*\}", src)
+          m_h = re.search(r"height\s*=\s*\{\s*(\d+)\s*\}", src)
+          full_w = int(m_w.group(1)) if m_w else 1080
+          full_h = int(m_h.group(1)) if m_h else 1350
+
+          full_w = full_w - (full_w % 2)
+          full_h = full_h - (full_h % 2)
+          half_w = (full_w // 2) - ((full_w // 2) % 2)
+          half_h = (full_h // 2) - ((full_h // 2) % 2)
+
+          comp_id = "Main" if 'id="Main"' in src or "id='Main'" in src else "FullVideo"
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"FULL_W={full_w}\n")
+              env.write(f"FULL_H={full_h}\n")
+              env.write(f"HALF_W={half_w}\n")
+              env.write(f"HALF_H={half_h}\n")
+              env.write(f"COMP_ID={comp_id}\n")
+
+          print(f"✅ Composition: {comp_id} | Full: {full_w}x{full_h} | Draft/Grid: {half_w}x{half_h}")
+          # ---- v6 parallel: fps, total frames, chunk matrix ----
+          import json, math
+          m_fps = re.search(r"fps\s*=\s*\{\s*(\d+)\s*\}", src)
+          fps = int(m_fps.group(1)) if m_fps else 30
+          total_frames = None
+          m_dur = re.search(r"durationInFrames\s*=\s*\{\s*(\d+)\s*\}", src)
+          if m_dur:
+              total_frames = int(m_dur.group(1))
+          if not total_frames:
+              fd_path = os.path.join(os.environ["PROJECT_DIR"], "src", "fullData.ts")
+              fd = open(fd_path, encoding="utf-8").read() if os.path.exists(fd_path) else ""
+              ends = [float(x) for x in re.findall(r"endSec\s*:\s*([0-9.]+)", fd)]
+              if ends:
+                  total_frames = int(math.ceil(max(ends) * fps))
+          if not total_frames:
+              raise SystemExit("total frames not found: no durationInFrames in Root.tsx and no endSec in fullData.ts")
+          wanted = int(os.environ.get("CHUNKS_INPUT") or "10")
+          if os.environ.get("MODE_INPUT") == "grid":
+              wanted = 1
+          eff = max(1, min(wanted, total_frames))
+          base, rem = divmod(total_frames, eff)
+          chunks, pos = [], 0
+          for i in range(eff):
+              size = base + (1 if i < rem else 0)
+              chunks.append({"index": i, "start": pos, "end": pos + size - 1})
+              pos += size
+          assert pos == total_frames
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"comp_id={comp_id}\nfull_w={full_w}\nfull_h={full_h}\n")
+              out.write(f"half_w={half_w}\nhalf_h={half_h}\nfps={fps}\n")
+              out.write(f"total_frames={total_frames}\nchunk_count={eff}\n")
+              out.write("chunks_json=" + json.dumps(chunks) + "\n")
+          print(f"Total frames: {total_frames} @ {fps}fps | chunks: {eff} | {chunks}")
+          # ---- v7 parallel grid: মোট শট সংখ্যা + shot-range matrix (শুধু grid মোডে) ----
+          # শট পড়ার পদ্ধতি v6 grid-এর হুবহু একই: fullData.ts-এর
+          # SHOTS_FULL / STORY_SHOTS / SHOTS array, না মিললে startSec/endSec জোড়া।
+          if os.environ.get("MODE_INPUT") == "grid":
+              fd_path = os.path.join(os.environ["PROJECT_DIR"], "src", "fullData.ts")
+              fd = open(fd_path, encoding="utf-8").read() if os.path.exists(fd_path) else ""
+              m_shots = re.search(r"export const (?:SHOTS_FULL|STORY_SHOTS|SHOTS)[^=]*=\s*\[", fd)
+              if not m_shots:
+                  raise SystemExit("SHOTS/STORY_SHOTS/SHOTS_FULL array not found in src/fullData.ts")
+              try:
+                  shots_list, _ = json.JSONDecoder().raw_decode(fd[m_shots.end() - 1:])
+              except Exception:
+                  region = fd[m_shots.end() - 1:]
+                  nxt = region.find("\nexport const", 10)
+                  if nxt > 0:
+                      region = region[:nxt]
+                  starts = re.findall(r"startSec\s*:\s*([0-9.]+)", region)
+                  ends = re.findall(r"endSec\s*:\s*([0-9.]+)", region)
+                  shots_list = [{"startSec": float(a), "endSec": float(b)} for a, b in zip(starts, ends)]
+                  if not shots_list:
+                      raise SystemExit("shot timing not found in src/fullData.ts")
+              total_shots = len(shots_list)
+              if total_shots < 1:
+                  raise SystemExit("no shots found in src/fullData.ts")
+              wanted_grid = int(os.environ.get("CHUNKS_INPUT") or "10")
+              # শট chunks-এর চেয়ে কম হলে chunk সংখ্যা শট সংখ্যায় নেমে আসে (খালি মেশিন নয়)
+              grid_eff = max(1, min(wanted_grid, total_shots))
+              g_base, g_rem = divmod(total_shots, grid_eff)
+              grid_chunks, g_pos = [], 1
+              for i in range(grid_eff):
+                  g_size = g_base + (1 if i < g_rem else 0)
+                  grid_chunks.append({"index": i, "start_shot": g_pos, "end_shot": g_pos + g_size - 1})
+                  g_pos += g_size
+              assert g_pos == total_shots + 1
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                  out.write(f"total_shots={total_shots}\ngrid_chunk_count={grid_eff}\n")
+                  out.write("grid_chunks_json=" + json.dumps(grid_chunks) + "\n")
+              print(f"Total shots: {total_shots} | grid chunks: {grid_eff} | {grid_chunks}")
+          else:
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                  out.write("total_shots=0\ngrid_chunk_count=0\ngrid_chunks_json=[]\n")
+          # ---- v8: cache key-এর জন্য deps hash (template inject-এর পরের অবস্থা) ----
+          import hashlib
+          lock_path = os.path.join(os.environ["PROJECT_DIR"], "package-lock.json")
+          pkg_path = os.path.join(os.environ["PROJECT_DIR"], "package.json")
+          hash_src = lock_path if os.path.exists(lock_path) else pkg_path
+          deps_hash = "no-deps-file"
+          if os.path.exists(hash_src):
+              deps_hash = hashlib.sha256(open(hash_src, "rb").read()).hexdigest()[:32]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"deps_hash={deps_hash}\n")
+              out.write(f"has_lock={'1' if os.path.exists(lock_path) else '0'}\n")
+          print(f"Deps hash ({os.path.basename(hash_src)}): {deps_hash}")
+
+          EOF
+
+      - name: Telegram-এ ব্যর্থতা জানানো (prepare ব্যর্থ হলে)
+        if: failure()
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_ID: ${{ github.run_id }}
+          GH_TOKEN_WF: ${{ github.token }}
+          GH_REPO_WF: ${{ github.repository }}
+        run: |
+          MSG="❌ রেন্ডার ব্যর্থ হয়েছে! (prepare ধাপে)
+          🎬 মোড: ${{ github.event.inputs.mode }}
+          📄 ফাইল: কোনো ফাইল তৈরি হয়নি"
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          RUN_URL="$RUN_URL" MSG="$MSG" python3 - << 'PYEOF'
+          import json, os, urllib.request
+          token = os.environ.get("TG_TOKEN", "")
+          chat_id = os.environ.get("TG_CHAT_ID", "")
+          # বসের নিয়ম (2026-12-22): রানের খবর ইনবক্সে নয় — যেখান থেকে রান
+          # শুরু হয়েছিল (মেইন রেন্ডার গ্রুপ) সেখানেই যাবে। বট রানের হিসাব
+          # telegram-bot-settings.json-এ রাখে (run_id -> chat_id)।
+          # হিসাব না মিললে (বট ছাড়া অন্য পথে রান) ইনবক্সে পাঠানো বন্ধ।
+          try:
+              _req = urllib.request.Request(
+                  "https://api.github.com/repos/" + os.environ.get("GH_REPO_WF", "") + "/contents/telegram-bot-settings.json",
+                  headers={"Authorization": "Bearer " + os.environ.get("GH_TOKEN_WF", ""),
+                           "Accept": "application/vnd.github.raw+json", "User-Agent": "render-workflow"})
+              with urllib.request.urlopen(_req, timeout=30) as _r:
+                  _settings = json.loads(_r.read().decode("utf-8"))
+              _match = [r for r in _settings.get("runs", []) if str(r.get("run_id")) == os.environ.get("RUN_ID", "")]
+              chat_id = str(_match[0].get("chat_id")) if _match and _match[0].get("chat_id") else ""
+          except Exception as _e:
+              print("⚠️ রানের গ্রুপ খোঁজা যায়নি, ইনবক্সে পাঠানো হচ্ছে না:", _e)
+              chat_id = ""
+          if not chat_id:
+              print("ℹ️ এই রানের শুরুর গ্রুপ পাওয়া যায়নি — Telegram খবর পাঠানো হলো না (ইনবক্স বন্ধ)।")
+              raise SystemExit(0)
+          payload = {"chat_id": chat_id, "text": os.environ.get("MSG", ""),
+                     "reply_markup": {"inline_keyboard": [[{"text": "📋 লগ দেখো", "url": os.environ.get("RUN_URL", "")}]]}}
+          data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+          req = urllib.request.Request("https://api.telegram.org/bot" + token + "/sendMessage",
+                                       data=data, headers={"Content-Type": "application/json"})
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  print("✅ Telegram মেসেজ পাঠানো হয়েছে:", r.status)
+          except Exception as e:
+              print("⚠️ Telegram মেসেজ পাঠানো যায়নি:", e)
+          PYEOF
+
+  # ২) Grid মোড (v7): still-গুলো chunks সংখ্যক মেশিনে ভাগ হয়ে বানানো হয়।
+  #    প্রতিটা মেশিন v6 grid-এর মতোই একই ZIP unzip + template/shared_assets inject +
+  #    font force-lock + npm install করে শুধু নিজের শট-রেঞ্জের still বানায়।
+  #    chunks=1 হলে একটাই মেশিন সব still বানায় (আচরণ আগের মতোই)।
+  #    একটা chunk ব্যর্থ হলেও বাকিগুলো শেষ হয় (fail-fast: false); ব্যর্থতার খবর
+  #    grid-join থেকে Telegram-এ যায়, আর "Re-run failed jobs" দিলে শুধু ব্যর্থ
+  #    chunk (আর grid-join) আবার চলে — সফল chunk-গুলো আবার বানাতে হয় না।
+  grid-chunk:
+    if: ${{ github.event.inputs.mode == 'grid' }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.grid_chunks_json) }}
+    steps:
+      - name: Checkout Repository (sparse, শুধু ZIP + template + shared_assets)
+        uses: actions/checkout@v4
+        with:
+          # v9: ZIP-এর নাম prepare থেকে আসে। Non-cone sparse pattern-এ শুধু
+          # ওই একটা ZIP (root-এ হোক বা subfolder-এ — pattern-এ পুরো path
+          # থাকে), template/ আর shared_assets/ নামে; বাকি সব পুরনো ZIP
+          # নামে না। Cone mode নয় — cone-এ root-এর সব ফাইল এমনিতেই আসত।
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /${{ needs.prepare.outputs.zip_file }}
+            /template/
+            /shared_assets/
+      - name: Record Start Time
+        run: echo "START_TS=${{ needs.prepare.outputs.start_ts }}" >> $GITHUB_ENV
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Find & Unzip Latest Story ZIP (লক সিস্টেম)
+        id: findzip
+        env:
+          ZIP_INPUT: ${{ needs.prepare.outputs.zip_file }}
+        run: |
+          if [ -n "${ZIP_INPUT:-}" ]; then
+            ZIP_FILE="$ZIP_INPUT"
+          else
+            ZIP_FILE=$(git log --diff-filter=AM --name-only --pretty=format: -- '*.zip' \
+              | grep -Ev '^repo_update|^(shared_assets_and_template|characters_all)\.zip$|^$' \
+              | while IFS= read -r f; do [ -f "$f" ] && echo "$f" && break; done)
+            if [ -z "$ZIP_FILE" ]; then
+              ZIP_FILE=$(ls -t *.zip 2>/dev/null | grep -v '^repo_update' | head -n 1 || true)
+            fi
+          fi
+
+          if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
+            echo "❌ কোনো স্টোরি ZIP ফাইল পাওয়া যায়নি!"
+            exit 1
+          fi
+
+          echo "✅ Selected ZIP: $ZIP_FILE"
+          rm -rf _build
+          mkdir -p _build
+          unzip -q -o "$ZIP_FILE" -d _build
+
+          if [ -f "_build/package.json" ] || [ -f "_build/src/fullData.ts" ]; then
+            FIRST_DIR=""
+          else
+            FIRST_DIR=$(find _build -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          fi
+          if [ -n "$FIRST_DIR" ]; then
+            PROJECT_DIR="$FIRST_DIR"
+            PROJECT_NAME=$(basename "$FIRST_DIR")
+          else
+            PROJECT_DIR="_build"
+            PROJECT_NAME=$(basename "$ZIP_FILE" .zip)
+          fi
+
+          # v11: PROJECT_NAME নিরাপদ করা — ZIP নামে স্পেস/বন্ধনী থাকলে
+          # (যেমন "ferar_dorja_part1_remotion (1)") git tag-এ স্পেস/বন্ধনী
+          # চলবে না বলে gh release create ব্যর্থ হতো (মাপা: run 50591831109,
+          # সব chunk সফল, শুধু join ব্যর্থ)। তাই A-Za-z0-9._- ছাড়া সব অক্ষর
+          # "_" হয়ে যায়, পরপর "_" একটা হয়, শুরু/শেষের ._- কাটে। পুরোপুরি
+          # খালি হয়ে গেলে (যেমন পুরো বাংলা নাম) fallback "story"।
+          sanitize_name() {
+            local s
+            s=$(printf '%s' "$1" | sed -E 's/[^A-Za-z0-9._-]+/_/g; s/_{2,}/_/g; s/\.{2,}/./g; s/^[._-]+//; s/[._-]+$//; s/\.lock$//')
+            case "$s" in
+              *[A-Za-z0-9]*) ;;
+              *) s="story" ;;
+            esac
+            # বাংলা নামে শুধু "v3"-এর মতো ছোট টুকরো বাঁচলে অর্থহীন tag হয়,
+            # তাই সামনে story_ বসে (যেমন story_v3)।
+            if [ "${#s}" -le 3 ] && [ "${#1}" -gt 10 ]; then
+              s="story_$s"
+            fi
+            printf '%s' "$s"
+          }
+          PROJECT_NAME_RAW="$PROJECT_NAME"
+          PROJECT_NAME=$(sanitize_name "$PROJECT_NAME")
+          if [ "$PROJECT_NAME" != "$PROJECT_NAME_RAW" ]; then
+            echo "🧹 PROJECT_NAME নিরাপদ করা হলো: '$PROJECT_NAME_RAW' -> '$PROJECT_NAME' (tag/ফাইলের নামের জন্য; PDF-এর নাম ZIP-এর নামেই থাকবে)"
+          fi
+
+          ZIP_BASE=$(basename "$ZIP_FILE" .zip)
+          PDF_NAME="${ZIP_BASE}.pdf"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          echo "PROJECT_NAME=$PROJECT_NAME" >> $GITHUB_ENV
+          echo "ZIP_BASE=$ZIP_BASE" >> $GITHUB_ENV
+          echo "PDF_NAME=$PDF_NAME" >> $GITHUB_ENV
+          echo "zip_file=$ZIP_FILE" >> $GITHUB_OUTPUT
+          echo "project_dir=$PROJECT_DIR" >> $GITHUB_OUTPUT
+          echo "project_name=$PROJECT_NAME" >> $GITHUB_OUTPUT
+          echo "zip_base=$ZIP_BASE" >> $GITHUB_OUTPUT
+          echo "pdf_name=$PDF_NAME" >> $GITHUB_OUTPUT
+          echo "📄 PDF-এর নাম হবে ZIP-এর নামে: $PDF_NAME"
+          echo "✅ Detected Project Dir: $PROJECT_DIR ($PROJECT_NAME)"
+      - name: Inject Template Boilerplate & Shared Assets
+        run: |
+          mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public"
+
+          if [ -d "template" ]; then
+            rsync -a --ignore-existing template/ "$PROJECT_DIR/"
+            echo "✅ Missing template & 62-character master files injected."
+          fi
+
+          if [ -d "shared_assets" ]; then
+            rsync -a --ignore-existing shared_assets/ "$PROJECT_DIR/public/"
+            echo "✅ Original shared_assets injected into $PROJECT_DIR/public/"
+          fi
+      - name: Install & Force-Lock Custom Bangla Font (Strong Fontconfig + Unshadow)
+        run: |
+          command -v fc-query >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq fontconfig)
+
+          FONT_SRC="shared_assets/Li Kaium Simanto Unicode.ttf"
+          if [ ! -f "$FONT_SRC" ]; then
+            FONT_SRC=$(find shared_assets -maxdepth 3 -iname "*kaium*.ttf" | head -n 1 || true)
+          fi
+
+          if [ -z "$FONT_SRC" ] || [ ! -f "$FONT_SRC" ]; then
+            echo "❌ Li Kaium Simanto Unicode.ttf পাওয়া যায়নি!"
+            ls -la shared_assets/ || true
+            exit 1
+          fi
+
+          FONT_SIZE=$(stat -c%s "$FONT_SRC")
+          echo "✅ Found Font: $FONT_SRC ($FONT_SIZE bytes)"
+          if [ "$FONT_SIZE" -lt 10000 ]; then
+            echo "❌ ফন্ট ফাইলটি আসল TTF নয় (সম্ভবত Git LFS পয়েন্টার বা খালি ফাইল)!"
+            exit 1
+          fi
+
+          # ১) public/ ফোল্ডারে স্পেসসহ ও স্পেসছাড়া দুই নামেই কপি
+          cp -f "$FONT_SRC" "$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf"
+          cp -f "$FONT_SRC" "$PROJECT_DIR/public/LiKaiumSimantoUnicode.ttf"
+
+          # ২) Ubuntu সিস্টেম ফন্টে ইনস্টল
+          sudo mkdir -p /usr/local/share/fonts/sfa
+          sudo cp -f "$FONT_SRC" /usr/local/share/fonts/sfa/LiKaiumSimantoUnicode.ttf
+          mkdir -p "$HOME/.local/share/fonts"
+          cp -f "$FONT_SRC" "$HOME/.local/share/fonts/LiKaiumSimantoUnicode.ttf"
+
+          # ৩) Strong-binding Fontconfig XML + বাকি Ubuntu বাংলা ফন্ট ব্লক (Chromium আর ফলব্যাক করতে পারবে না!)
+          python3 - "$FONT_SRC" << 'PYEOF'
+          import os, subprocess, sys, textwrap, xml.etree.ElementTree as ET
+
+          font_src = sys.argv[1]
+          out = subprocess.check_output(["fc-query", "--format=%{family}\n", font_src], text=True)
+          real_family = out.splitlines()[0].split(",")[0].strip() or "Li Kaium Simanto Unicode"
+          print(f"✅ Real Internal Font Family: {real_family}")
+
+          xml_raw = f"""
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+          <fontconfig>
+            <dir>/usr/local/share/fonts/sfa</dir>
+
+            <match target="pattern">
+              <test name="family" compare="eq" ignore-blanks="true">
+                <string>SFAKaiumFont</string>
+              </test>
+              <edit name="family" mode="assign" binding="strong">
+                <string>{real_family}</string>
+              </edit>
+            </match>
+
+            <match target="pattern">
+              <test name="family" compare="eq" ignore-blanks="true">
+                <string>Li Kaium Simanto Unicode</string>
+              </test>
+              <edit name="family" mode="assign" binding="strong">
+                <string>{real_family}</string>
+              </edit>
+            </match>
+
+            <match target="pattern">
+              <test name="lang" compare="contains">
+                <string>bn</string>
+              </test>
+              <edit name="family" mode="prepend" binding="strong">
+                <string>{real_family}</string>
+              </edit>
+            </match>
+
+            <selectfont>
+              <rejectfont>
+                <glob>/usr/share/fonts/*/*Bengali*</glob>
+                <glob>/usr/share/fonts/*/*/*Bengali*</glob>
+                <glob>/usr/share/fonts/*/*Lohit*</glob>
+                <glob>/usr/share/fonts/*/*/*Lohit*</glob>
+                <glob>/usr/share/fonts/*/*Mukti*</glob>
+                <glob>/usr/share/fonts/*/*/*Mukti*</glob>
+                <glob>/usr/share/fonts/*/*Kalimati*</glob>
+                <glob>/usr/share/fonts/*/*/*Siyam*</glob>
+                <glob>/usr/share/fonts/*/*/*FreeSans*</glob>
+                <glob>/usr/share/fonts/*/*/*FreeSerif*</glob>
+              </rejectfont>
+            </selectfont>
+          </fontconfig>
+          """
+          clean_xml = textwrap.dedent(xml_raw).lstrip()
+          ET.fromstring(clean_xml)
+
+          user_conf = os.path.expanduser("~/.config/fontconfig/fonts.conf")
+          os.makedirs(os.path.dirname(user_conf), exist_ok=True)
+          with open(user_conf, "w", encoding="utf-8") as f:
+              f.write(clean_xml)
+
+          tmp_conf = "/tmp/sfa_local.conf"
+          with open(tmp_conf, "w", encoding="utf-8") as f:
+              f.write(clean_xml)
+          subprocess.run(["sudo", "cp", "-f", tmp_conf, "/etc/fonts/local.conf"], check=True)
+          print("✅ Strong Fontconfig XML installed cleanly!")
+          PYEOF
+
+          # ৪) FullVideo.tsx ও fontLoader.ts থেকে 'Li Kaium Simanto Unicode'-এর @font-face শ্যাডোয়িং সরানো
+          python3 - "$PROJECT_DIR" << 'PYEOF'
+          import os, sys
+
+          proj = sys.argv[1]
+
+          def strip_system_fontface(path):
+              if not os.path.exists(path):
+                  return
+              orig = open(path, encoding="utf-8").read()
+              txt = orig.replace(
+                  "const families = ['SFAKaiumFont', 'Li Kaium Simanto Unicode'];",
+                  "const families = ['SFAKaiumFont'];"
+              )
+              txt = txt.replace(
+                  "'Li Kaium Simanto Unicode.ttf',\n",
+                  "'LiKaiumSimantoUnicode.ttf',\n  'Li Kaium Simanto Unicode.ttf',\n"
+              )
+              lines = txt.splitlines()
+              out_lines = []
+              removed = 0
+              i = 0
+              while i < len(lines):
+                  ln = lines[i]
+                  s = ln.strip()
+                  # শুধু আসল multi-line CSS @font-face ব্লক: লাইনটা "@font-face {" জাতীয়,
+                  # কোনো backtick/quote নেই (single-line template string হলে ছোঁয়া যাবে না)
+                  is_block_start = (
+                      s.startswith("@font-face")
+                      and s.endswith("{")
+                      and "`" not in ln
+                      and "'" not in ln
+                      and '"' not in ln
+                  )
+                  if is_block_start:
+                      # ব্লকের শেষ "}" লাইন খোঁজা; না পেলে কিছুই কাটা যাবে না
+                      j = i + 1
+                      close = None
+                      while j < len(lines):
+                          if lines[j].strip() == "}":
+                              close = j
+                              break
+                          j += 1
+                      if close is None:
+                          print(f"⚠️ @font-face ব্লকের শেষ '}}' পাওয়া যায়নি, {os.path.basename(path)} অপরিবর্তিত রাখা হলো")
+                          out_lines.append(ln)
+                          i += 1
+                          continue
+                      block = lines[i:close + 1]
+                      if any("Li Kaium Simanto Unicode" in b for b in block):
+                          removed += len(block)
+                          i = close + 1
+                          continue
+                  out_lines.append(ln)
+                  i += 1
+              if removed == 0 and txt == orig:
+                  return
+              new_txt = "\n".join(out_lines) + "\n" if removed else txt
+              lost = len(orig.splitlines()) - len(new_txt.splitlines())
+              if lost > 40 or ("export" in orig and "export" not in new_txt):
+                  print(f"⚠️ strip-এ {lost} লাইন হারাচ্ছিল, {os.path.basename(path)}-এর আসল ফাইলই রাখা হলো")
+                  return
+              if new_txt != orig:
+                  open(path, "w", encoding="utf-8").write(new_txt)
+                  print(f"✅ Unshadowed system font in {os.path.basename(path)}")
+
+          strip_system_fontface(os.path.join(proj, "src", "fontLoader.ts"))
+          strip_system_fontface(os.path.join(proj, "src", "FullVideo.tsx"))
+          PYEOF
+
+          sudo fc-cache -f >/dev/null
+          fc-cache -f >/dev/null
+
+          echo "=== Fontconfig Verification (সবগুলোতে LiKaiumSimantoUnicode.ttf দেখাতে হবে) ==="
+          fc-match "SFAKaiumFont"
+          fc-match "SFAKaiumFont:bold"
+          fc-match "Li Kaium Simanto Unicode"
+          fc-match "Li Kaium Simanto Unicode:bold"
+          fc-match ":charset=0986"
+          fc-match ":lang=bn"
+      - name: Detect Video Resolution & Composition ID
+        run: |
+          python3 - << 'EOF'
+          import os, re
+
+          root_path = os.path.join(os.environ["PROJECT_DIR"], "src", "Root.tsx")
+          src = open(root_path, encoding="utf-8").read() if os.path.exists(root_path) else ""
+
+          m_w = re.search(r"width\s*=\s*\{\s*(\d+)\s*\}", src)
+          m_h = re.search(r"height\s*=\s*\{\s*(\d+)\s*\}", src)
+          full_w = int(m_w.group(1)) if m_w else 1080
+          full_h = int(m_h.group(1)) if m_h else 1350
+
+          full_w = full_w - (full_w % 2)
+          full_h = full_h - (full_h % 2)
+          half_w = (full_w // 2) - ((full_w // 2) % 2)
+          half_h = (full_h // 2) - ((full_h // 2) % 2)
+
+          comp_id = "Main" if 'id="Main"' in src or "id='Main'" in src else "FullVideo"
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"FULL_W={full_w}\n")
+              env.write(f"FULL_H={full_h}\n")
+              env.write(f"HALF_W={half_w}\n")
+              env.write(f"HALF_H={half_h}\n")
+              env.write(f"COMP_ID={comp_id}\n")
+
+          print(f"✅ Composition: {comp_id} | Full: {full_w}x{full_h} | Draft/Grid: {half_w}x{half_h}")
+          EOF
+      # v8 cache: node_modules exact hit হলে npm install পুরোপুরি skip।
+      # Remotion-এর browser node_modules/.remotion-এর ভেতরে থাকে, তাই
+      # node_modules cache-এ browser-ও থেকে যায়। Key-তে deps hash থাকায়
+      # package.json/lock বদলালে পুরনো cache ব্যবহার হবে না।
+      - name: Cache node_modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            _build/node_modules
+            _build/*/node_modules
+          key: node-modules-${{ runner.os }}-node20-${{ needs.prepare.outputs.deps_hash }}
+      - name: Cache npm download (~/.npm)
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-cache-${{ runner.os }}-node20-${{ needs.prepare.outputs.deps_hash }}
+          restore-keys: |
+            npm-cache-${{ runner.os }}-node20-
+      # Browser cache-এর বাড়তি সুরক্ষা: Remotion version অনুযায়ী browser
+      # node_modules/.remotion ছাড়াও এই cache ফোল্ডারগুলোর কোনোটায় থাকতে পারে।
+      - name: Cache Remotion Browser
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/puppeteer
+            ~/.cache/remotion
+          key: remotion-browser-${{ runner.os }}-${{ needs.prepare.outputs.deps_hash }}
+          restore-keys: |
+            remotion-browser-${{ runner.os }}-
+      - name: Install Dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          NODE_MODULES_CACHE_HIT: ${{ steps.cache-node-modules.outputs.cache-hit }}
+        run: |
+          if [ "$NODE_MODULES_CACHE_HIT" = "true" ] && [ -d node_modules ]; then
+            echo "✅ node_modules cache থেকে এসেছে — npm install skip"
+          elif [ -f package-lock.json ]; then
+            echo "📦 package-lock.json আছে — npm ci"
+            npm ci --no-audit --no-fund
+          else
+            echo "📦 package-lock.json নেই — npm install"
+            npm install --no-audit --no-fund
+          fi
+          npx remotion browser ensure
+      - name: Render Stills Chunk ${{ matrix.index }} (শট ${{ matrix.start_shot }}-${{ matrix.end_shot }})
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          SHOT_START: ${{ matrix.start_shot }}
+          SHOT_END: ${{ matrix.end_shot }}
+          CHUNK_INDEX: ${{ matrix.index }}
+        run: |
+          mkdir -p out/stills
+
+          python3 - << 'EOF'
+          import os, re, json, subprocess
+
+          comp_id = os.environ["COMP_ID"]
+          full_w = int(os.environ["FULL_W"])
+          full_h = int(os.environ["FULL_H"])
+          shot_start = int(os.environ["SHOT_START"])
+          shot_end = int(os.environ["SHOT_END"])
+          chunk_index = int(os.environ["CHUNK_INDEX"])
+
+          fd = open("src/fullData.ts", encoding="utf-8").read()
+          m = re.search(r"export const (?:SHOTS_FULL|STORY_SHOTS|SHOTS)[^=]*=\s*\[", fd)
+          if not m:
+              raise RuntimeError("SHOTS/STORY_SHOTS/SHOTS_FULL array not found in src/fullData.ts")
+
+          try:
+              shots, _ = json.JSONDecoder().raw_decode(fd[m.end() - 1:])
+          except Exception:
+              region = fd[m.end() - 1:]
+              nxt = region.find("\nexport const", 10)
+              if nxt > 0:
+                  region = region[:nxt]
+              starts = re.findall(r"startSec\s*:\s*([0-9.]+)", region)
+              ends = re.findall(r"endSec\s*:\s*([0-9.]+)", region)
+              shots = [{"startSec": float(a), "endSec": float(b)} for a, b in zip(starts, ends)]
+              if not shots:
+                  raise RuntimeError("shot timing not found in src/fullData.ts")
+          print(f"Total shots: {len(shots)} | এই মেশিন বানাবে শট {shot_start}-{shot_end}")
+          if shot_end > len(shots):
+              raise RuntimeError(f"shot range {shot_start}-{shot_end} exceeds total shots {len(shots)}")
+
+          rendered = []
+          for idx in range(shot_start, shot_end + 1):
+              s = shots[idx - 1]
+              start_sec = float(s["startSec"])
+              end_sec = float(s["endSec"])
+              mid_frame = max(0, int(round(((start_sec + end_sec) / 2.0) * 30)))
+              out_jpg = f"out/stills/shot_{idx:03d}.jpg"
+              cmd = [
+                  "npx", "remotion", "still", "src/index.ts", comp_id, out_jpg,
+                  f"--frame={mid_frame}", f"--width={full_w}", f"--height={full_h}",
+                  "--image-format=jpeg", "--jpeg-quality=92"
+              ]
+              subprocess.run(cmd, check=True)
+              rendered.append({"idx": idx, "startSec": start_sec, "endSec": end_sec,
+                               "file": os.path.basename(out_jpg)})
+
+          # manifest: grid-join এই তালিকা দেখে শটের ক্রম আর সময় (header-এর জন্য) সাজায়
+          manifest_path = f"out/stills/manifest_{chunk_index:03d}.json"
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              json.dump(rendered, f)
+          print(f"✅ Chunk {chunk_index}: {len(rendered)}টি still তৈরি (শট {shot_start}-{shot_end})")
+          EOF
+      - name: Upload Stills Chunk Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: grid-stills-${{ matrix.index }}
+          path: |
+            ${{ env.PROJECT_DIR }}/out/stills/shot_*.jpg
+            ${{ env.PROJECT_DIR }}/out/stills/manifest_*.json
+          retention-days: 7
+
+  # ৩) Grid join: সব chunk-এর still জড়ো করে শটের ক্রমে সাজিয়ে আগের মতোই
+  #    contact-sheet PDF (নাম ZIP-এর নামে) + stills.zip, তারপর Release + Telegram।
+  #    কোনো chunk ব্যর্থ হলেও এই job চলবে (always) যাতে Telegram-এ ব্যর্থতার খবর যায়।
+  grid-join:
+    if: ${{ always() && github.event.inputs.mode == 'grid' && needs.prepare.result == 'success' }}
+    needs: [prepare, grid-chunk]
+    runs-on: ubuntu-latest
+    steps:
+      # v9: এখানে checkout নেই — এই job শুধু artifact (stills/chunks) আর
+      # gh release নিয়ে কাজ করে, repo-র কোনো ফাইল পড়ে না। gh-কে repo
+      # চেনাতে publish/telegram ধাপে GH_REPO env দেওয়া আছে। এতে প্রতি
+      # join job-এ মাপা ~38s checkout বেঁচে যায়।
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download Stills Chunk Artifacts
+        if: ${{ needs.grid-chunk.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: grid-stills-*
+          path: stills_in
+          merge-multiple: true
+
+      - name: Build Contact Sheet PDF (সব still শটের ক্রমে সাজিয়ে)
+        if: ${{ needs.grid-chunk.result == 'success' }}
+        env:
+          FULL_W: ${{ needs.prepare.outputs.full_w }}
+          FULL_H: ${{ needs.prepare.outputs.full_h }}
+          PDF_NAME: ${{ needs.prepare.outputs.pdf_name }}
+          TOTAL_SHOTS: ${{ needs.prepare.outputs.total_shots }}
+        run: |
+          pip install -q pillow
+          mkdir -p out/stills
+
+          python3 - << 'EOF'
+          import os, json, math, shutil, zipfile, glob
+          from PIL import Image, ImageDraw, ImageFont
+
+          full_w = int(os.environ["FULL_W"])
+          full_h = int(os.environ["FULL_H"])
+          total_shots = int(os.environ["TOTAL_SHOTS"])
+
+          # সব chunk-এর manifest জড়ো করে শট নম্বর অনুযায়ী সাজানো
+          rendered = []
+          for mf in sorted(glob.glob("stills_in/manifest_*.json")):
+              with open(mf, encoding="utf-8") as f:
+                  rendered.extend(json.load(f))
+          rendered.sort(key=lambda r: r["idx"])
+
+          # প্রতিটা শট ঠিক একবার আছে কিনা যাচাই — ফাঁক/দ্বিগুণ হলে PDF বানানো বন্ধ
+          got = [r["idx"] for r in rendered]
+          expected = list(range(1, total_shots + 1))
+          if got != expected:
+              raise SystemExit(f"still তালিকা মিলছে না! প্রত্যাশিত শট 1-{total_shots}, পাওয়া: {got}")
+          print(f"✅ সব {total_shots}টি still পাওয়া গেছে, ক্রম ঠিক আছে")
+
+          for r in rendered:
+              src = os.path.join("stills_in", r["file"])
+              if not os.path.isfile(src):
+                  raise SystemExit(f"still ফাইল পাওয়া যায়নি: {src}")
+              shutil.copyfile(src, os.path.join("out/stills", r["file"]))
+          rendered = [(r["idx"], float(r["startSec"]), float(r["endSec"]),
+                       os.path.join("out/stills", r["file"])) for r in rendered]
+
+          pad = 28
+          header_h = 42
+          footer_h = 30
+          page_w = full_w * 2 + pad * 3
+          page_h = full_h + header_h + footer_h + pad * 2
+          total_pages = math.ceil(len(rendered) / 2)
+
+          try:
+              font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 18)
+          except Exception:
+              font = ImageFont.load_default()
+
+          pages = []
+          for p_idx in range(total_pages):
+              canvas = Image.new("RGB", (page_w, page_h), (42, 28, 19))
+              draw = ImageDraw.Draw(canvas)
+              pair = rendered[p_idx * 2 : p_idx * 2 + 2]
+              for col, (sid, st, en, img_path) in enumerate(pair):
+                  x0 = pad + col * (full_w + pad)
+                  y0 = pad + header_h
+                  draw.text((x0, pad + 10), f"Shot #{sid}  ({st:.2f}s - {en:.2f}s)", fill=(245, 232, 206), font=font)
+                  img = Image.open(img_path).convert("RGB")
+                  canvas.paste(img, (x0, y0))
+              draw.text((page_w - 130, page_h - footer_h + 4), f"Page {p_idx + 1}/{total_pages}", fill=(210, 192, 165), font=font)
+              pages.append(canvas)
+
+          pdf_path = os.path.join("out", os.environ.get("PDF_NAME") or "contact_sheet_grid.pdf")
+          pages[0].save(pdf_path, save_all=True, append_images=pages[1:], resolution=300.0, quality=92)
+          print(f"✅ Contact sheet PDF saved: {pdf_path} ({total_pages} pages)")
+
+          # সব স্টিল একসাথে ZIP (রিলিজে এক ক্লিকে ডাউনলোডের জন্য)
+          zip_path = "out/stills.zip"
+          with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+              for _, _, _, img_path in rendered:
+                  zf.write(img_path, os.path.basename(img_path))
+          print(f"✅ stills.zip saved: {zip_path} ({len(rendered)} JPGs)")
+          EOF
+      - name: Publish to GitHub Release (Easy Mobile Download)
+        if: ${{ needs.grid-chunk.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PROJECT_NAME: ${{ needs.prepare.outputs.project_name }}
+          PDF_NAME: ${{ needs.prepare.outputs.pdf_name }}
+          FULL_W: ${{ needs.prepare.outputs.full_w }}
+          FULL_H: ${{ needs.prepare.outputs.full_h }}
+        run: |
+          TAG="${PROJECT_NAME}-${{ github.event.inputs.mode }}-$(date +%Y%m%d-%H%M)"
+          MODE="${{ github.event.inputs.mode }}"
+          # v11: array — PDF-এর নামে স্পেস থাকলে $FILES word-split হয়ে
+          # gh release create ভেঙে যেত; glob array-তে নাম অক্ষত থাকে।
+          shopt -s nullglob
+          PDF_FILES=(out/*.pdf)
+          # Grid মোড: স্টিল JPG-র সংখ্যা (রিলিজ নোট + টেলিগ্রামের জন্য)
+          STILLS_COUNT=0
+          if [ "$MODE" = "grid" ] && [ -d "out/stills" ]; then
+            STILLS_COUNT=$(ls out/stills/*.jpg 2>/dev/null | wc -l)
+            echo "STILLS_COUNT=$STILLS_COUNT" >> $GITHUB_ENV
+          fi
+          NOTES="Rendered automatically in $MODE mode (${FULL_W}x${FULL_H}), ${{ needs.prepare.outputs.grid_chunk_count }} parallel chunk(s) joined."
+          [ "$STILLS_COUNT" -gt 0 ] && NOTES="$NOTES Includes $STILLS_COUNT still JPGs + stills.zip."
+          if [ "${#PDF_FILES[@]}" -gt 0 ]; then
+            gh release create "$TAG" "${PDF_FILES[@]}" --title "$TAG" --notes "$NOTES"
+            echo "✅ Published Release: $TAG"
+            echo "RELEASE_TAG=$TAG" >> $GITHUB_ENV
+            echo "RELEASE_URL=${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG" >> $GITHUB_ENV
+            # মেইন ফাইলের ডাইরেক্ট ডাউনলোড লিংক (ক্লিক করলেই ডাউনলোড শুরু হবে)
+            MAIN_FILE="$PDF_NAME"
+            echo "MAIN_FILE=$MAIN_FILE" >> $GITHUB_ENV
+            # v11: পুরো URL-encoding (স্পেস, বন্ধনী, বাংলা অক্ষর সব) —
+            # আগে শুধু স্পেস %20 হতো, বন্ধনী/বাংলা কাঁচা থেকে যেত।
+            DIRECT_FILE=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$MAIN_FILE")
+            echo "DIRECT_URL=${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG/$DIRECT_FILE" >> $GITHUB_ENV
+            # Grid মোড: সব স্টিল JPG + একসাথে ZIP — সবই রিলিজে আপলোড হবে
+            if [ "$STILLS_COUNT" -gt 0 ]; then
+              ZIP_ARG=""
+              if [ -f "out/stills.zip" ]; then
+                ZIP_ARG="out/stills.zip"
+                echo "STILLS_ZIP_URL=${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG/stills.zip" >> $GITHUB_ENV
+              fi
+              # v9/v10: parallel upload (আগে একে একে 72 JPG + stills.zip-এ মাপা
+              # 84s লেগেছিল)। 10টা করে একসাথে; প্রতিটার সফল/ব্যর্থ গোনা হয়,
+              # একটা ব্যর্থ হলেও বাকিগুলো থামে না, শেষে সতর্কবার্তা যায়।
+              UPLOAD_LIST=$(printf '%s\n' out/stills/*.jpg ${ZIP_ARG:+$ZIP_ARG})
+              TOTAL_UP=$(printf '%s\n' "$UPLOAD_LIST" | wc -l)
+              RESULTS=$(printf '%s\n' "$UPLOAD_LIST" | xargs -P 10 -I{} sh -c 'if gh release upload "$1" "$2" --clobber >/dev/null 2>&1; then echo OK; else echo "FAIL $2"; fi' _ "$TAG" {})
+              OK_COUNT=$(printf '%s\n' "$RESULTS" | grep -c '^OK$' || true)
+              if [ "$OK_COUNT" -eq "$TOTAL_UP" ]; then
+                echo "✅ $STILLS_COUNT JPG + stills.zip রিলিজে আপলোড হয়েছে ($OK_COUNT/$TOTAL_UP)"
+              else
+                echo "⚠️ কিছু ফাইল আপলোড হয়নি ($OK_COUNT/$TOTAL_UP সফল) — রিলিজ পেজে চেক করো"
+                printf '%s\n' "$RESULTS" | grep '^FAIL' || true
+              fi
+            fi
+          fi
+      - name: Telegram-এ রেজাল্ট জানানো
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_ID: ${{ github.run_id }}
+          GH_TOKEN_WF: ${{ github.token }}
+          GH_REPO_WF: ${{ github.repository }}
+        run: |
+          STATUS="${{ job.status }}"
+          if [ "${{ needs.grid-chunk.result }}" != "success" ]; then STATUS="failure"; fi
+          MODE="${{ github.event.inputs.mode }}"
+          PROJECT="${{ needs.prepare.outputs.project_name }}"
+          END_TXT=$(TZ=Asia/Dhaka date '+%d %b %Y, %I:%M %p')
+          START_TS="${{ needs.prepare.outputs.start_ts }}"
+          if [ -n "${START_TS:-}" ]; then
+            DUR=$(( $(date +%s) - START_TS ))
+            DUR_TXT="$((DUR/60))মি $((DUR%60))সে"
+          else
+            DUR_TXT="অজানা"
+          fi
+          FILES=""
+          if [ -d "out" ]; then
+            FILES=$(ls -1 out 2>/dev/null | grep -v '^stills$' | paste -sd ',' - | sed 's/,/, /g')
+          fi
+          [ -z "$FILES" ] && FILES="কোনো ফাইল তৈরি হয়নি"
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ "$STATUS" = "success" ]; then
+            HEAD="✅ রেন্ডার সফল হয়েছে!"
+          else
+            HEAD="❌ রেন্ডার ব্যর্থ হয়েছে!"
+          fi
+          MSG="$HEAD
+          📁 প্রজেক্ট: $PROJECT
+          🎬 মোড: $MODE
+          📄 ফাইল: $FILES"
+          if [ "${STILLS_COUNT:-0}" -gt 0 ] 2>/dev/null; then
+            MSG="$MSG
+          🖼️ স্টিল: ${STILLS_COUNT}টি JPG — সবই রিলিজে আপলোড হয়েছে"
+          fi
+          MSG="$MSG
+          ⏱️ সময় লেগেছে: $DUR_TXT
+          🕐 শেষ: $END_TXT"
+          if [ "$STATUS" != "success" ]; then
+            LOG_TAIL=$(gh run view ${{ github.run_id }} --log-failed 2>/dev/null | tail -n 50 | tail -c 2800 || true)
+            if [ -n "$LOG_TAIL" ]; then
+              MSG="$MSG
+          🧾 এররের শেষ লাইন:
+          $LOG_TAIL"
+            fi
+          fi
+          # লিংকগুলো মেসেজের ভেতরে বড় করে নয় — নিচে বাটন হিসেবে যাবে
+          # (ট্যাপ করলেই খুলবে)। python3 দিয়ে JSON বানিয়ে পাঠানো হয়।
+          DIRECT_URL="${DIRECT_URL:-}" STILLS_ZIP_URL="${STILLS_ZIP_URL:-}" \
+          RELEASE_URL="${RELEASE_URL:-}" RUN_URL="$RUN_URL" MODE="$MODE" \
+          STATUS="$STATUS" MSG="$MSG" python3 - << 'PYEOF'
+          import json, os, urllib.request
+
+          token = os.environ.get("TG_TOKEN", "")
+          chat_id = os.environ.get("TG_CHAT_ID", "")
+          # বসের নিয়ম (2026-12-22): রানের খবর ইনবক্সে নয় — যেখান থেকে রান
+          # শুরু হয়েছিল (মেইন রেন্ডার গ্রুপ) সেখানেই যাবে। বট রানের হিসাব
+          # telegram-bot-settings.json-এ রাখে (run_id -> chat_id)।
+          # হিসাব না মিললে (বট ছাড়া অন্য পথে রান) ইনবক্সে পাঠানো বন্ধ।
+          try:
+              _req = urllib.request.Request(
+                  "https://api.github.com/repos/" + os.environ.get("GH_REPO_WF", "") + "/contents/telegram-bot-settings.json",
+                  headers={"Authorization": "Bearer " + os.environ.get("GH_TOKEN_WF", ""),
+                           "Accept": "application/vnd.github.raw+json", "User-Agent": "render-workflow"})
+              with urllib.request.urlopen(_req, timeout=30) as _r:
+                  _settings = json.loads(_r.read().decode("utf-8"))
+              _match = [r for r in _settings.get("runs", []) if str(r.get("run_id")) == os.environ.get("RUN_ID", "")]
+              chat_id = str(_match[0].get("chat_id")) if _match and _match[0].get("chat_id") else ""
+          except Exception as _e:
+              print("⚠️ রানের গ্রুপ খোঁজা যায়নি, ইনবক্সে পাঠানো হচ্ছে না:", _e)
+              chat_id = ""
+          if not chat_id:
+              print("ℹ️ এই রানের শুরুর গ্রুপ পাওয়া যায়নি — Telegram খবর পাঠানো হলো না (ইনবক্স বন্ধ)।")
+              raise SystemExit(0)
+          msg = os.environ.get("MSG", "")
+          mode = os.environ.get("MODE", "")
+          status = os.environ.get("STATUS", "")
+
+          rows = []
+          if status == "success":
+              direct = os.environ.get("DIRECT_URL", "")
+              if direct:
+                  label = "📄 PDF ডাউনলোড" if mode == "grid" else "🎬 ভিডিও ডাউনলোড"
+                  rows.append([{"text": label, "url": direct}])
+              zip_url = os.environ.get("STILLS_ZIP_URL", "")
+              if zip_url:
+                  rows.append([{"text": "📦 সব স্টিল (ZIP)", "url": zip_url}])
+              last = []
+              rel = os.environ.get("RELEASE_URL", "")
+              run_url = os.environ.get("RUN_URL", "")
+              if rel:
+                  last.append({"text": "📂 রিলিজ পেজ", "url": rel})
+              if run_url:
+                  last.append({"text": "📋 লগ", "url": run_url})
+              if last:
+                  rows.append(last)
+          else:
+              run_url = os.environ.get("RUN_URL", "")
+              if run_url:
+                  rows.append([{"text": "📋 লগ দেখো", "url": run_url}])
+
+          payload = {"chat_id": chat_id, "text": msg}
+          if rows:
+              payload["reply_markup"] = {"inline_keyboard": rows}
+          data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+          req = urllib.request.Request(
+              "https://api.telegram.org/bot" + token + "/sendMessage",
+              data=data, headers={"Content-Type": "application/json"},
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  print("✅ Telegram মেসেজ পাঠানো হয়েছে:", r.status)
+          except Exception as e:
+              print("⚠️ Telegram মেসেজ পাঠানো যায়নি — TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID সিক্রেট চেক করো:", e)
+          PYEOF
+      # কোনো chunk ব্যর্থ হলে Telegram পাঠানোর পর এই job-কেও ব্যর্থ দেখানো হয়,
+      # যাতে "Re-run failed jobs" দিলে ব্যর্থ chunk-এর সাথে grid-join-ও আবার চলে।
+      - name: Chunk ব্যর্থ হলে job ব্যর্থ দেখানো
+        if: ${{ always() && needs.grid-chunk.result != 'success' }}
+        run: |
+          echo "❌ কোনো grid chunk ব্যর্থ হয়েছে — PDF বানানো হয়নি।"
+          echo "GitHub-এ 'Re-run failed jobs' দিলে শুধু ব্যর্থ chunk আর এই grid-join আবার চলবে।"
+          exit 1
+
+  # ৪) Draft/Full: প্রতিটা chunk আলাদা মেশিনে নিজের ফ্রেম-রেঞ্জ রেন্ডার করে
+  render:
+    if: ${{ github.event.inputs.mode != 'grid' }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.chunks_json) }}
+    steps:
+      - name: Checkout Repository (sparse, শুধু ZIP + template + shared_assets)
+        uses: actions/checkout@v4
+        with:
+          # v9: ZIP-এর নাম prepare থেকে আসে। Non-cone sparse pattern-এ শুধু
+          # ওই একটা ZIP (root-এ হোক বা subfolder-এ — pattern-এ পুরো path
+          # থাকে), template/ আর shared_assets/ নামে; বাকি সব পুরনো ZIP
+          # নামে না। Cone mode নয় — cone-এ root-এর সব ফাইল এমনিতেই আসত।
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /${{ needs.prepare.outputs.zip_file }}
+            /template/
+            /shared_assets/
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Find & Unzip Latest Story ZIP (লক সিস্টেম)
+        id: findzip
+        env:
+          ZIP_INPUT: ${{ needs.prepare.outputs.zip_file }}
+        run: |
+          if [ -n "${ZIP_INPUT:-}" ]; then
+            ZIP_FILE="$ZIP_INPUT"
+          else
+            ZIP_FILE=$(git log --diff-filter=AM --name-only --pretty=format: -- '*.zip' \
+              | grep -Ev '^repo_update|^(shared_assets_and_template|characters_all)\.zip$|^$' \
+              | while IFS= read -r f; do [ -f "$f" ] && echo "$f" && break; done)
+            if [ -z "$ZIP_FILE" ]; then
+              ZIP_FILE=$(ls -t *.zip 2>/dev/null | grep -v '^repo_update' | head -n 1 || true)
+            fi
+          fi
+
+          if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
+            echo "❌ কোনো স্টোরি ZIP ফাইল পাওয়া যায়নি!"
+            exit 1
+          fi
+
+          echo "✅ Selected ZIP: $ZIP_FILE"
+          rm -rf _build
+          mkdir -p _build
+          unzip -q -o "$ZIP_FILE" -d _build
+
+          if [ -f "_build/package.json" ] || [ -f "_build/src/fullData.ts" ]; then
+            FIRST_DIR=""
+          else
+            FIRST_DIR=$(find _build -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          fi
+          if [ -n "$FIRST_DIR" ]; then
+            PROJECT_DIR="$FIRST_DIR"
+            PROJECT_NAME=$(basename "$FIRST_DIR")
+          else
+            PROJECT_DIR="_build"
+            PROJECT_NAME=$(basename "$ZIP_FILE" .zip)
+          fi
+
+          # v11: PROJECT_NAME নিরাপদ করা — ZIP নামে স্পেস/বন্ধনী থাকলে
+          # (যেমন "ferar_dorja_part1_remotion (1)") git tag-এ স্পেস/বন্ধনী
+          # চলবে না বলে gh release create ব্যর্থ হতো (মাপা: run 50591831109,
+          # সব chunk সফল, শুধু join ব্যর্থ)। তাই A-Za-z0-9._- ছাড়া সব অক্ষর
+          # "_" হয়ে যায়, পরপর "_" একটা হয়, শুরু/শেষের ._- কাটে। পুরোপুরি
+          # খালি হয়ে গেলে (যেমন পুরো বাংলা নাম) fallback "story"।
+          sanitize_name() {
+            local s
+            s=$(printf '%s' "$1" | sed -E 's/[^A-Za-z0-9._-]+/_/g; s/_{2,}/_/g; s/\.{2,}/./g; s/^[._-]+//; s/[._-]+$//; s/\.lock$//')
+            case "$s" in
+              *[A-Za-z0-9]*) ;;
+              *) s="story" ;;
+            esac
+            # বাংলা নামে শুধু "v3"-এর মতো ছোট টুকরো বাঁচলে অর্থহীন tag হয়,
+            # তাই সামনে story_ বসে (যেমন story_v3)।
+            if [ "${#s}" -le 3 ] && [ "${#1}" -gt 10 ]; then
+              s="story_$s"
+            fi
+            printf '%s' "$s"
+          }
+          PROJECT_NAME_RAW="$PROJECT_NAME"
+          PROJECT_NAME=$(sanitize_name "$PROJECT_NAME")
+          if [ "$PROJECT_NAME" != "$PROJECT_NAME_RAW" ]; then
+            echo "🧹 PROJECT_NAME নিরাপদ করা হলো: '$PROJECT_NAME_RAW' -> '$PROJECT_NAME' (tag/ফাইলের নামের জন্য; PDF-এর নাম ZIP-এর নামেই থাকবে)"
+          fi
+
+          ZIP_BASE=$(basename "$ZIP_FILE" .zip)
+          PDF_NAME="${ZIP_BASE}.pdf"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          echo "PROJECT_NAME=$PROJECT_NAME" >> $GITHUB_ENV
+          echo "ZIP_BASE=$ZIP_BASE" >> $GITHUB_ENV
+          echo "PDF_NAME=$PDF_NAME" >> $GITHUB_ENV
+          echo "zip_file=$ZIP_FILE" >> $GITHUB_OUTPUT
+          echo "project_dir=$PROJECT_DIR" >> $GITHUB_OUTPUT
+          echo "project_name=$PROJECT_NAME" >> $GITHUB_OUTPUT
+          echo "zip_base=$ZIP_BASE" >> $GITHUB_OUTPUT
+          echo "pdf_name=$PDF_NAME" >> $GITHUB_OUTPUT
+          echo "📄 PDF-এর নাম হবে ZIP-এর নামে: $PDF_NAME"
+          echo "✅ Detected Project Dir: $PROJECT_DIR ($PROJECT_NAME)"
+      - name: Inject Template Boilerplate & Shared Assets
+        run: |
+          mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public"
+
+          if [ -d "template" ]; then
+            rsync -a --ignore-existing template/ "$PROJECT_DIR/"
+            echo "✅ Missing template & 62-character master files injected."
+          fi
+
+          if [ -d "shared_assets" ]; then
+            rsync -a --ignore-existing shared_assets/ "$PROJECT_DIR/public/"
+            echo "✅ Original shared_assets injected into $PROJECT_DIR/public/"
+          fi
+      - name: Install & Force-Lock Custom Bangla Font (Strong Fontconfig + Unshadow)
+        run: |
+          command -v fc-query >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq fontconfig)
+
+          FONT_SRC="shared_assets/Li Kaium Simanto Unicode.ttf"
+          if [ ! -f "$FONT_SRC" ]; then
+            FONT_SRC=$(find shared_assets -maxdepth 3 -iname "*kaium*.ttf" | head -n 1 || true)
+          fi
+
+          if [ -z "$FONT_SRC" ] || [ ! -f "$FONT_SRC" ]; then
+            echo "❌ Li Kaium Simanto Unicode.ttf পাওয়া যায়নি!"
+            ls -la shared_assets/ || true
+            exit 1
+          fi
+
+          FONT_SIZE=$(stat -c%s "$FONT_SRC")
+          echo "✅ Found Font: $FONT_SRC ($FONT_SIZE bytes)"
+          if [ "$FONT_SIZE" -lt 10000 ]; then
+            echo "❌ ফন্ট ফাইলটি আসল TTF নয় (সম্ভবত Git LFS পয়েন্টার বা খালি ফাইল)!"
+            exit 1
+          fi
+
+          # ১) public/ ফোল্ডারে স্পেসসহ ও স্পেসছাড়া দুই নামেই কপি
+          cp -f "$FONT_SRC" "$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf"
+          cp -f "$FONT_SRC" "$PROJECT_DIR/public/LiKaiumSimantoUnicode.ttf"
+
+          # ২) Ubuntu সিস্টেম ফন্টে ইনস্টল
+          sudo mkdir -p /usr/local/share/fonts/sfa
+          sudo cp -f "$FONT_SRC" /usr/local/share/fonts/sfa/LiKaiumSimantoUnicode.ttf
+          mkdir -p "$HOME/.local/share/fonts"
+          cp -f "$FONT_SRC" "$HOME/.local/share/fonts/LiKaiumSimantoUnicode.ttf"
+
+          # ৩) Strong-binding Fontconfig XML + বাকি Ubuntu বাংলা ফন্ট ব্লক (Chromium আর ফলব্যাক করতে পারবে না!)
+          python3 - "$FONT_SRC" << 'PYEOF'
+          import os, subprocess, sys, textwrap, xml.etree.ElementTree as ET
+
+          font_src = sys.argv[1]
+          out = subprocess.check_output(["fc-query", "--format=%{family}\n", font_src], text=True)
+          real_family = out.splitlines()[0].split(",")[0].strip() or "Li Kaium Simanto Unicode"
+          print(f"✅ Real Internal Font Family: {real_family}")
+
+          xml_raw = f"""
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+          <fontconfig>
+            <dir>/usr/local/share/fonts/sfa</dir>
+
+            <match target="pattern">
+              <test name="family" compare="eq" ignore-blanks="true">
+                <string>SFAKaiumFont</string>
+              </test>
+              <edit name="family" mode="assign" binding="strong">
+                <string>{real_family}</string>
+              </edit>
+            </match>
+
+            <match target="pattern">
+              <test name="family" compare="eq" ignore-blanks="true">
+                <string>Li Kaium Simanto Unicode</string>
+              </test>
+              <edit name="family" mode="assign" binding="strong">
+                <string>{real_family}</string>
+              </edit>
+            </match>
+
+            <match target="pattern">
+              <test name="lang" compare="contains">
+                <string>bn</string>
+              </test>
+              <edit name="family" mode="prepend" binding="strong">
+                <string>{real_family}</string>
+              </edit>
+            </match>
+
+            <selectfont>
+              <rejectfont>
+                <glob>/usr/share/fonts/*/*Bengali*</glob>
+                <glob>/usr/share/fonts/*/*/*Bengali*</glob>
+                <glob>/usr/share/fonts/*/*Lohit*</glob>
+                <glob>/usr/share/fonts/*/*/*Lohit*</glob>
+                <glob>/usr/share/fonts/*/*Mukti*</glob>
+                <glob>/usr/share/fonts/*/*/*Mukti*</glob>
+                <glob>/usr/share/fonts/*/*Kalimati*</glob>
+                <glob>/usr/share/fonts/*/*/*Siyam*</glob>
+                <glob>/usr/share/fonts/*/*/*FreeSans*</glob>
+                <glob>/usr/share/fonts/*/*/*FreeSerif*</glob>
+              </rejectfont>
+            </selectfont>
+          </fontconfig>
+          """
+          clean_xml = textwrap.dedent(xml_raw).lstrip()
+          ET.fromstring(clean_xml)
+
+          user_conf = os.path.expanduser("~/.config/fontconfig/fonts.conf")
+          os.makedirs(os.path.dirname(user_conf), exist_ok=True)
+          with open(user_conf, "w", encoding="utf-8") as f:
+              f.write(clean_xml)
+
+          tmp_conf = "/tmp/sfa_local.conf"
+          with open(tmp_conf, "w", encoding="utf-8") as f:
+              f.write(clean_xml)
+          subprocess.run(["sudo", "cp", "-f", tmp_conf, "/etc/fonts/local.conf"], check=True)
+          print("✅ Strong Fontconfig XML installed cleanly!")
+          PYEOF
+
+          # ৪) FullVideo.tsx ও fontLoader.ts থেকে 'Li Kaium Simanto Unicode'-এর @font-face শ্যাডোয়িং সরানো
+          python3 - "$PROJECT_DIR" << 'PYEOF'
+          import os, sys
+
+          proj = sys.argv[1]
+
+          def strip_system_fontface(path):
+              if not os.path.exists(path):
+                  return
+              orig = open(path, encoding="utf-8").read()
+              txt = orig.replace(
+                  "const families = ['SFAKaiumFont', 'Li Kaium Simanto Unicode'];",
+                  "const families = ['SFAKaiumFont'];"
+              )
+              txt = txt.replace(
+                  "'Li Kaium Simanto Unicode.ttf',\n",
+                  "'LiKaiumSimantoUnicode.ttf',\n  'Li Kaium Simanto Unicode.ttf',\n"
+              )
+              lines = txt.splitlines()
+              out_lines = []
+              removed = 0
+              i = 0
+              while i < len(lines):
+                  ln = lines[i]
+                  s = ln.strip()
+                  # শুধু আসল multi-line CSS @font-face ব্লক: লাইনটা "@font-face {" জাতীয়,
+                  # কোনো backtick/quote নেই (single-line template string হলে ছোঁয়া যাবে না)
+                  is_block_start = (
+                      s.startswith("@font-face")
+                      and s.endswith("{")
+                      and "`" not in ln
+                      and "'" not in ln
+                      and '"' not in ln
+                  )
+                  if is_block_start:
+                      # ব্লকের শেষ "}" লাইন খোঁজা; না পেলে কিছুই কাটা যাবে না
+                      j = i + 1
+                      close = None
+                      while j < len(lines):
+                          if lines[j].strip() == "}":
+                              close = j
+                              break
+                          j += 1
+                      if close is None:
+                          print(f"⚠️ @font-face ব্লকের শেষ '}}' পাওয়া যায়নি, {os.path.basename(path)} অপরিবর্তিত রাখা হলো")
+                          out_lines.append(ln)
+                          i += 1
+                          continue
+                      block = lines[i:close + 1]
+                      if any("Li Kaium Simanto Unicode" in b for b in block):
+                          removed += len(block)
+                          i = close + 1
+                          continue
+                  out_lines.append(ln)
+                  i += 1
+              if removed == 0 and txt == orig:
+                  return
+              new_txt = "\n".join(out_lines) + "\n" if removed else txt
+              lost = len(orig.splitlines()) - len(new_txt.splitlines())
+              if lost > 40 or ("export" in orig and "export" not in new_txt):
+                  print(f"⚠️ strip-এ {lost} লাইন হারাচ্ছিল, {os.path.basename(path)}-এর আসল ফাইলই রাখা হলো")
+                  return
+              if new_txt != orig:
+                  open(path, "w", encoding="utf-8").write(new_txt)
+                  print(f"✅ Unshadowed system font in {os.path.basename(path)}")
+
+          strip_system_fontface(os.path.join(proj, "src", "fontLoader.ts"))
+          strip_system_fontface(os.path.join(proj, "src", "FullVideo.tsx"))
+          PYEOF
+
+          sudo fc-cache -f >/dev/null
+          fc-cache -f >/dev/null
+
+          echo "=== Fontconfig Verification (সবগুলোতে LiKaiumSimantoUnicode.ttf দেখাতে হবে) ==="
+          fc-match "SFAKaiumFont"
+          fc-match "SFAKaiumFont:bold"
+          fc-match "Li Kaium Simanto Unicode"
+          fc-match "Li Kaium Simanto Unicode:bold"
+          fc-match ":charset=0986"
+          fc-match ":lang=bn"
+      - name: Detect Video Resolution & Composition ID
+        run: |
+          python3 - << 'EOF'
+          import os, re
+
+          root_path = os.path.join(os.environ["PROJECT_DIR"], "src", "Root.tsx")
+          src = open(root_path, encoding="utf-8").read() if os.path.exists(root_path) else ""
+
+          m_w = re.search(r"width\s*=\s*\{\s*(\d+)\s*\}", src)
+          m_h = re.search(r"height\s*=\s*\{\s*(\d+)\s*\}", src)
+          full_w = int(m_w.group(1)) if m_w else 1080
+          full_h = int(m_h.group(1)) if m_h else 1350
+
+          full_w = full_w - (full_w % 2)
+          full_h = full_h - (full_h % 2)
+          half_w = (full_w // 2) - ((full_w // 2) % 2)
+          half_h = (full_h // 2) - ((full_h // 2) % 2)
+
+          comp_id = "Main" if 'id="Main"' in src or "id='Main'" in src else "FullVideo"
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"FULL_W={full_w}\n")
+              env.write(f"FULL_H={full_h}\n")
+              env.write(f"HALF_W={half_w}\n")
+              env.write(f"HALF_H={half_h}\n")
+              env.write(f"COMP_ID={comp_id}\n")
+
+          print(f"✅ Composition: {comp_id} | Full: {full_w}x{full_h} | Draft/Grid: {half_w}x{half_h}")
+          EOF
+      # v8 cache: node_modules exact hit হলে npm install পুরোপুরি skip।
+      # Remotion-এর browser node_modules/.remotion-এর ভেতরে থাকে, তাই
+      # node_modules cache-এ browser-ও থেকে যায়। Key-তে deps hash থাকায়
+      # package.json/lock বদলালে পুরনো cache ব্যবহার হবে না।
+      - name: Cache node_modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            _build/node_modules
+            _build/*/node_modules
+          key: node-modules-${{ runner.os }}-node20-${{ needs.prepare.outputs.deps_hash }}
+      - name: Cache npm download (~/.npm)
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-cache-${{ runner.os }}-node20-${{ needs.prepare.outputs.deps_hash }}
+          restore-keys: |
+            npm-cache-${{ runner.os }}-node20-
+      # Browser cache-এর বাড়তি সুরক্ষা: Remotion version অনুযায়ী browser
+      # node_modules/.remotion ছাড়াও এই cache ফোল্ডারগুলোর কোনোটায় থাকতে পারে।
+      - name: Cache Remotion Browser
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/puppeteer
+            ~/.cache/remotion
+          key: remotion-browser-${{ runner.os }}-${{ needs.prepare.outputs.deps_hash }}
+          restore-keys: |
+            remotion-browser-${{ runner.os }}-
+      - name: Install Dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          NODE_MODULES_CACHE_HIT: ${{ steps.cache-node-modules.outputs.cache-hit }}
+        run: |
+          if [ "$NODE_MODULES_CACHE_HIT" = "true" ] && [ -d node_modules ]; then
+            echo "✅ node_modules cache থেকে এসেছে — npm install skip"
+          elif [ -f package-lock.json ]; then
+            echo "📦 package-lock.json আছে — npm ci"
+            npm ci --no-audit --no-fund
+          else
+            echo "📦 package-lock.json নেই — npm install"
+            npm install --no-audit --no-fund
+          fi
+          npx remotion browser ensure
+
+      - name: Render Chunk ${{ matrix.index }} (ফ্রেম ${{ matrix.start }}-${{ matrix.end }})
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          MODE_INPUT: ${{ github.event.inputs.mode }}
+        run: |
+          mkdir -p out
+          CHUNK_NAME=$(printf 'chunk_%03d.mp4' ${{ matrix.index }})
+          if [ "$MODE_INPUT" = "draft" ]; then
+            W="$HALF_W"; H="$HALF_H"; CRF=28
+          else
+            W="$FULL_W"; H="$FULL_H"; CRF=18
+          fi
+          echo "🎬 Chunk ${{ matrix.index }}: ফ্রেম ${{ matrix.start }}-${{ matrix.end }} (${W}x${H}, crf=$CRF)"
+          npx remotion render src/index.ts "$COMP_ID" "out/$CHUNK_NAME" \
+            --frames=${{ matrix.start }}-${{ matrix.end }} \
+            --width="$W" \
+            --height="$H" \
+            --codec=h264 \
+            --crf=$CRF \
+            --pixel-format=yuv420p
+
+      - name: Upload Chunk Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.index }}
+          path: ${{ env.PROJECT_DIR }}/out/chunk_*.mp4
+          retention-days: 7
+
+  # ৫) সব chunk জোড়া দিয়ে একটা MP4, তারপর Release + Telegram
+  #    কোনো chunk ব্যর্থ হলেও এই job চলবে (always) যাতে Telegram-এ ব্যর্থতার খবর যায়।
+  join:
+    if: ${{ always() && github.event.inputs.mode != 'grid' && needs.prepare.result == 'success' }}
+    needs: [prepare, render]
+    runs-on: ubuntu-latest
+    steps:
+      # v9: এখানে checkout নেই — এই job শুধু artifact (stills/chunks) আর
+      # gh release নিয়ে কাজ করে, repo-র কোনো ফাইল পড়ে না। gh-কে repo
+      # চেনাতে publish/telegram ধাপে GH_REPO env দেওয়া আছে। এতে প্রতি
+      # join job-এ মাপা ~38s checkout বেঁচে যায়।
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download Chunk Artifacts
+        if: ${{ needs.render.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chunk-*
+          path: chunks
+          merge-multiple: true
+
+      - name: Join Chunks with ffmpeg (জোড়া দেওয়া)
+        if: ${{ needs.render.result == 'success' }}
+        env:
+          PROJECT_NAME: ${{ needs.prepare.outputs.project_name }}
+          TOTAL_FRAMES: ${{ needs.prepare.outputs.total_frames }}
+          FPS: ${{ needs.prepare.outputs.fps }}
+          CHUNK_COUNT: ${{ needs.prepare.outputs.chunk_count }}
+        run: |
+          command -v ffmpeg >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          MODE="${{ github.event.inputs.mode }}"
+          mkdir -p out
+          ls -1 chunks/chunk_*.mp4 | sort > concat_list.txt
+          FOUND=$(wc -l < concat_list.txt)
+          echo "🧩 Chunk পাওয়া গেছে: $FOUND / $CHUNK_COUNT"
+          cat concat_list.txt
+          if [ "$FOUND" -ne "$CHUNK_COUNT" ]; then
+            echo "❌ সব chunk পাওয়া যায়নি — জোড়া দেওয়া বন্ধ!"
+            exit 1
+          fi
+          sed -i "s|^|file '$PWD/|; s|$|'|" concat_list.txt
+          # Audio join সিদ্ধান্ত: ভিডিও stream-copy (আবার encode নয়, মান একদম একই থাকে),
+          # কিন্তু audio AAC re-encode — chunk-এর সীমানায় AAC priming/padding থাকে বলে
+          # audio-ও copy করলে জোড়ার জায়গায় ছোট ফাঁক/ক্লিক আসতে পারে। Audio re-encode
+          # সস্তা ও নিরাপদ; ভিডিও copy বলে জোড়া দিতে মাত্র কয়েক সেকেন্ড লাগে।
+          ffmpeg -y -f concat -safe 0 -i concat_list.txt \
+            -c:v copy -c:a aac -b:a 192k -movflags +faststart \
+            "out/${PROJECT_NAME}_${MODE}.mp4"
+          # জোড়া দেওয়া ভিডিওর দৈর্ঘ্য যাচাই — প্রত্যাশিত দৈর্ঘ্যের চেয়ে ১ সেকেন্ডের বেশি
+          # এদিক-ওদিক হলে ব্যর্থ বলে ধরা হবে (chunk হারানো/দ্বিগুণ হওয়া ধরা পড়বে)।
+          EXPECTED=$(python3 -c "print($TOTAL_FRAMES / $FPS)")
+          ACTUAL=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "out/${PROJECT_NAME}_${MODE}.mp4")
+          echo "⏱️ প্রত্যাশিত দৈর্ঘ্য: ${EXPECTED}s | আসল: ${ACTUAL}s"
+          python3 - "$EXPECTED" "$ACTUAL" << 'PYEOF'
+          import sys
+          expected, actual = float(sys.argv[1]), float(sys.argv[2])
+          if abs(actual - expected) > 1.0:
+              print(f"❌ দৈর্ঘ্য মিলছে না! প্রত্যাশিত {expected:.2f}s, পাওয়া {actual:.2f}s")
+              sys.exit(1)
+          print("✅ দৈর্ঘ্য ঠিক আছে")
+          PYEOF
+
+
+      - name: Publish to GitHub Release (Easy Mobile Download)
+        if: ${{ needs.render.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PROJECT_NAME: ${{ needs.prepare.outputs.project_name }}
+          FULL_W: ${{ needs.prepare.outputs.full_w }}
+          FULL_H: ${{ needs.prepare.outputs.full_h }}
+        run: |
+          TAG="${PROJECT_NAME}-${{ github.event.inputs.mode }}-$(date +%Y%m%d-%H%M)"
+          MODE="${{ github.event.inputs.mode }}"
+          shopt -s nullglob
+          MP4_FILES=(out/*.mp4)
+          NOTES="Rendered automatically in $MODE mode (${FULL_W}x${FULL_H}), ${{ needs.prepare.outputs.chunk_count }} parallel chunk(s) joined."
+          if [ "${#MP4_FILES[@]}" -gt 0 ]; then
+            gh release create "$TAG" "${MP4_FILES[@]}" --title "$TAG" --notes "$NOTES"
+            echo "✅ Published Release: $TAG"
+            echo "RELEASE_TAG=$TAG" >> $GITHUB_ENV
+            echo "RELEASE_URL=${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG" >> $GITHUB_ENV
+            case "$MODE" in
+              draft) MAIN_FILE="${PROJECT_NAME}_draft.mp4" ;;
+              full)  MAIN_FILE="${PROJECT_NAME}_full.mp4" ;;
+            esac
+            echo "MAIN_FILE=$MAIN_FILE" >> $GITHUB_ENV
+            # v11: পুরো URL-encoding (স্পেস, বন্ধনী, বাংলা অক্ষর সব) —
+            # আগে শুধু স্পেস %20 হতো, বন্ধনী/বাংলা কাঁচা থেকে যেত।
+            DIRECT_FILE=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$MAIN_FILE")
+            echo "DIRECT_URL=${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG/$DIRECT_FILE" >> $GITHUB_ENV
+          fi
+      - name: Telegram-এ রেজাল্ট জানানো
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_ID: ${{ github.run_id }}
+          GH_TOKEN_WF: ${{ github.token }}
+          GH_REPO_WF: ${{ github.repository }}
+        run: |
+          STATUS="${{ job.status }}"
+          if [ "${{ needs.render.result }}" != "success" ]; then STATUS="failure"; fi
+          MODE="${{ github.event.inputs.mode }}"
+          PROJECT="${{ needs.prepare.outputs.project_name }}"
+          END_TXT=$(TZ=Asia/Dhaka date '+%d %b %Y, %I:%M %p')
+          START_TS="${{ needs.prepare.outputs.start_ts }}"
+          if [ -n "${START_TS:-}" ]; then
+            DUR=$(( $(date +%s) - START_TS ))
+            DUR_TXT="$((DUR/60))মি $((DUR%60))সে"
+          else
+            DUR_TXT="অজানা"
+          fi
+          FILES=""
+          if [ -d "out" ]; then
+            FILES=$(ls -1 out 2>/dev/null | paste -sd ',' - | sed 's/,/, /g')
+          fi
+          [ -z "$FILES" ] && FILES="কোনো ফাইল তৈরি হয়নি"
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ "$STATUS" = "success" ]; then
+            HEAD="✅ রেন্ডার সফল হয়েছে!"
+          else
+            HEAD="❌ রেন্ডার ব্যর্থ হয়েছে!"
+          fi
+          MSG="$HEAD
+          📁 প্রজেক্ট: $PROJECT
+          🎬 মোড: $MODE
+          📄 ফাইল: $FILES"
+          if [ "${STILLS_COUNT:-0}" -gt 0 ] 2>/dev/null; then
+            MSG="$MSG
+          🖼️ স্টিল: ${STILLS_COUNT}টি JPG — সবই রিলিজে আপলোড হয়েছে"
+          fi
+          MSG="$MSG
+          ⏱️ সময় লেগেছে: $DUR_TXT
+          🕐 শেষ: $END_TXT"
+          if [ "$STATUS" != "success" ]; then
+            LOG_TAIL=$(gh run view ${{ github.run_id }} --log-failed 2>/dev/null | tail -n 50 | tail -c 2800 || true)
+            if [ -n "$LOG_TAIL" ]; then
+              MSG="$MSG
+          🧾 এররের শেষ লাইন:
+          $LOG_TAIL"
+            fi
+          fi
+          # লিংকগুলো মেসেজের ভেতরে বড় করে নয় — নিচে বাটন হিসেবে যাবে
+          # (ট্যাপ করলেই খুলবে)। python3 দিয়ে JSON বানিয়ে পাঠানো হয়।
+          DIRECT_URL="${DIRECT_URL:-}" STILLS_ZIP_URL="${STILLS_ZIP_URL:-}" \
+          RELEASE_URL="${RELEASE_URL:-}" RUN_URL="$RUN_URL" MODE="$MODE" \
+          STATUS="$STATUS" MSG="$MSG" python3 - << 'PYEOF'
+          import json, os, urllib.request
+
+          token = os.environ.get("TG_TOKEN", "")
+          chat_id = os.environ.get("TG_CHAT_ID", "")
+          # বসের নিয়ম (2026-12-22): রানের খবর ইনবক্সে নয় — যেখান থেকে রান
+          # শুরু হয়েছিল (মেইন রেন্ডার গ্রুপ) সেখানেই যাবে। বট রানের হিসাব
+          # telegram-bot-settings.json-এ রাখে (run_id -> chat_id)।
+          # হিসাব না মিললে (বট ছাড়া অন্য পথে রান) ইনবক্সে পাঠানো বন্ধ।
+          try:
+              _req = urllib.request.Request(
+                  "https://api.github.com/repos/" + os.environ.get("GH_REPO_WF", "") + "/contents/telegram-bot-settings.json",
+                  headers={"Authorization": "Bearer " + os.environ.get("GH_TOKEN_WF", ""),
+                           "Accept": "application/vnd.github.raw+json", "User-Agent": "render-workflow"})
+              with urllib.request.urlopen(_req, timeout=30) as _r:
+                  _settings = json.loads(_r.read().decode("utf-8"))
+              _match = [r for r in _settings.get("runs", []) if str(r.get("run_id")) == os.environ.get("RUN_ID", "")]
+              chat_id = str(_match[0].get("chat_id")) if _match and _match[0].get("chat_id") else ""
+          except Exception as _e:
+              print("⚠️ রানের গ্রুপ খোঁজা যায়নি, ইনবক্সে পাঠানো হচ্ছে না:", _e)
+              chat_id = ""
+          if not chat_id:
+              print("ℹ️ এই রানের শুরুর গ্রুপ পাওয়া যায়নি — Telegram খবর পাঠানো হলো না (ইনবক্স বন্ধ)।")
+              raise SystemExit(0)
+          msg = os.environ.get("MSG", "")
+          mode = os.environ.get("MODE", "")
+          status = os.environ.get("STATUS", "")
+
+          rows = []
+          if status == "success":
+              direct = os.environ.get("DIRECT_URL", "")
+              if direct:
+                  label = "📄 PDF ডাউনলোড" if mode == "grid" else "🎬 ভিডিও ডাউনলোড"
+                  rows.append([{"text": label, "url": direct}])
+              zip_url = os.environ.get("STILLS_ZIP_URL", "")
+              if zip_url:
+                  rows.append([{"text": "📦 সব স্টিল (ZIP)", "url": zip_url}])
+              last = []
+              rel = os.environ.get("RELEASE_URL", "")
+              run_url = os.environ.get("RUN_URL", "")
+              if rel:
+                  last.append({"text": "📂 রিলিজ পেজ", "url": rel})
+              if run_url:
+                  last.append({"text": "📋 লগ", "url": run_url})
+              if last:
+                  rows.append(last)
+          else:
+              run_url = os.environ.get("RUN_URL", "")
+              if run_url:
+                  rows.append([{"text": "📋 লগ দেখো", "url": run_url}])
+
+          payload = {"chat_id": chat_id, "text": msg}
+          if rows:
+              payload["reply_markup"] = {"inline_keyboard": rows}
+          data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+          req = urllib.request.Request(
+              "https://api.telegram.org/bot" + token + "/sendMessage",
+              data=data, headers={"Content-Type": "application/json"},
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  print("✅ Telegram মেসেজ পাঠানো হয়েছে:", r.status)
+          except Exception as e:
+              print("⚠️ Telegram মেসেজ পাঠানো যায়নি — TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID সিক্রেট চেক করো:", e)
+          PYEOF
