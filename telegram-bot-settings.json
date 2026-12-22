@@ -25,6 +25,15 @@
       "chat_id": -1005788300892,
       "t0": 1797950128996,
       "notified": true
+    },
+    {
+      "run_id": "51086767662",
+      "mode": "full",
+      "zip": "sotma_part2_v2_fixed.zip",
+      "chat_id": -1005788300892,
+      "message_id": 32,
+      "t0": 1797950861430,
+      "notified": false
     }
   ]
 }
