@@ -355,6 +355,9 @@ jobs:
         env:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_ID: ${{ github.run_id }}
+          GH_TOKEN_WF: ${{ github.token }}
+          GH_REPO_WF: ${{ github.repository }}
         run: |
           MSG="❌ রেন্ডার ব্যর্থ হয়েছে! (prepare ধাপে)
           🎬 মোড: ${{ github.event.inputs.mode }}
@@ -364,6 +367,25 @@ jobs:
           import json, os, urllib.request
           token = os.environ.get("TG_TOKEN", "")
           chat_id = os.environ.get("TG_CHAT_ID", "")
+          # বসের নিয়ম (2026-12-22): রানের খবর ইনবক্সে নয় — যেখান থেকে রান
+          # শুরু হয়েছিল (মেইন রেন্ডার গ্রুপ) সেখানেই যাবে। বট রানের হিসাব
+          # telegram-bot-settings.json-এ রাখে (run_id -> chat_id)।
+          # হিসাব না মিললে (বট ছাড়া অন্য পথে রান) ইনবক্সে পাঠানো বন্ধ।
+          try:
+              _req = urllib.request.Request(
+                  "https://api.github.com/repos/" + os.environ.get("GH_REPO_WF", "") + "/contents/telegram-bot-settings.json",
+                  headers={"Authorization": "Bearer " + os.environ.get("GH_TOKEN_WF", ""),
+                           "Accept": "application/vnd.github.raw+json", "User-Agent": "render-workflow"})
+              with urllib.request.urlopen(_req, timeout=30) as _r:
+                  _settings = json.loads(_r.read().decode("utf-8"))
+              _match = [r for r in _settings.get("runs", []) if str(r.get("run_id")) == os.environ.get("RUN_ID", "")]
+              chat_id = str(_match[0].get("chat_id")) if _match and _match[0].get("chat_id") else ""
+          except Exception as _e:
+              print("⚠️ রানের গ্রুপ খোঁজা যায়নি, ইনবক্সে পাঠানো হচ্ছে না:", _e)
+              chat_id = ""
+          if not chat_id:
+              print("ℹ️ এই রানের শুরুর গ্রুপ পাওয়া যায়নি — Telegram খবর পাঠানো হলো না (ইনবক্স বন্ধ)।")
+              raise SystemExit(0)
           payload = {"chat_id": chat_id, "text": os.environ.get("MSG", ""),
                      "reply_markup": {"inline_keyboard": [[{"text": "📋 লগ দেখো", "url": os.environ.get("RUN_URL", "")}]]}}
           data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -1006,6 +1028,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_ID: ${{ github.run_id }}
+          GH_TOKEN_WF: ${{ github.token }}
+          GH_REPO_WF: ${{ github.repository }}
         run: |
           STATUS="${{ job.status }}"
           if [ "${{ needs.grid-chunk.result }}" != "success" ]; then STATUS="failure"; fi
@@ -1058,6 +1083,25 @@ jobs:
 
           token = os.environ.get("TG_TOKEN", "")
           chat_id = os.environ.get("TG_CHAT_ID", "")
+          # বসের নিয়ম (2026-12-22): রানের খবর ইনবক্সে নয় — যেখান থেকে রান
+          # শুরু হয়েছিল (মেইন রেন্ডার গ্রুপ) সেখানেই যাবে। বট রানের হিসাব
+          # telegram-bot-settings.json-এ রাখে (run_id -> chat_id)।
+          # হিসাব না মিললে (বট ছাড়া অন্য পথে রান) ইনবক্সে পাঠানো বন্ধ।
+          try:
+              _req = urllib.request.Request(
+                  "https://api.github.com/repos/" + os.environ.get("GH_REPO_WF", "") + "/contents/telegram-bot-settings.json",
+                  headers={"Authorization": "Bearer " + os.environ.get("GH_TOKEN_WF", ""),
+                           "Accept": "application/vnd.github.raw+json", "User-Agent": "render-workflow"})
+              with urllib.request.urlopen(_req, timeout=30) as _r:
+                  _settings = json.loads(_r.read().decode("utf-8"))
+              _match = [r for r in _settings.get("runs", []) if str(r.get("run_id")) == os.environ.get("RUN_ID", "")]
+              chat_id = str(_match[0].get("chat_id")) if _match and _match[0].get("chat_id") else ""
+          except Exception as _e:
+              print("⚠️ রানের গ্রুপ খোঁজা যায়নি, ইনবক্সে পাঠানো হচ্ছে না:", _e)
+              chat_id = ""
+          if not chat_id:
+              print("ℹ️ এই রানের শুরুর গ্রুপ পাওয়া যায়নি — Telegram খবর পাঠানো হলো না (ইনবক্স বন্ধ)।")
+              raise SystemExit(0)
           msg = os.environ.get("MSG", "")
           mode = os.environ.get("MODE", "")
           status = os.environ.get("STATUS", "")
@@ -1622,6 +1666,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_ID: ${{ github.run_id }}
+          GH_TOKEN_WF: ${{ github.token }}
+          GH_REPO_WF: ${{ github.repository }}
         run: |
           STATUS="${{ job.status }}"
           if [ "${{ needs.render.result }}" != "success" ]; then STATUS="failure"; fi
@@ -1674,6 +1721,25 @@ jobs:
 
           token = os.environ.get("TG_TOKEN", "")
           chat_id = os.environ.get("TG_CHAT_ID", "")
+          # বসের নিয়ম (2026-12-22): রানের খবর ইনবক্সে নয় — যেখান থেকে রান
+          # শুরু হয়েছিল (মেইন রেন্ডার গ্রুপ) সেখানেই যাবে। বট রানের হিসাব
+          # telegram-bot-settings.json-এ রাখে (run_id -> chat_id)।
+          # হিসাব না মিললে (বট ছাড়া অন্য পথে রান) ইনবক্সে পাঠানো বন্ধ।
+          try:
+              _req = urllib.request.Request(
+                  "https://api.github.com/repos/" + os.environ.get("GH_REPO_WF", "") + "/contents/telegram-bot-settings.json",
+                  headers={"Authorization": "Bearer " + os.environ.get("GH_TOKEN_WF", ""),
+                           "Accept": "application/vnd.github.raw+json", "User-Agent": "render-workflow"})
+              with urllib.request.urlopen(_req, timeout=30) as _r:
+                  _settings = json.loads(_r.read().decode("utf-8"))
+              _match = [r for r in _settings.get("runs", []) if str(r.get("run_id")) == os.environ.get("RUN_ID", "")]
+              chat_id = str(_match[0].get("chat_id")) if _match and _match[0].get("chat_id") else ""
+          except Exception as _e:
+              print("⚠️ রানের গ্রুপ খোঁজা যায়নি, ইনবক্সে পাঠানো হচ্ছে না:", _e)
+              chat_id = ""
+          if not chat_id:
+              print("ℹ️ এই রানের শুরুর গ্রুপ পাওয়া যায়নি — Telegram খবর পাঠানো হলো না (ইনবক্স বন্ধ)।")
+              raise SystemExit(0)
           msg = os.environ.get("MSG", "")
           mode = os.environ.get("MODE", "")
           status = os.environ.get("STATUS", "")
