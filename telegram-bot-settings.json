@@ -17,6 +17,14 @@
       "chat_id": -1005788300892,
       "t0": 1797949995196,
       "notified": false
+    },
+    {
+      "run_id": "51084006280",
+      "mode": "full",
+      "zip": "video_call_demo_remotion_fix_v1.zip",
+      "chat_id": -1005788300892,
+      "t0": 1797950128996,
+      "notified": false
     }
   ]
 }
