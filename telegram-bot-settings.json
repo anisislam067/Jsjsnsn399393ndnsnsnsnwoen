@@ -106,6 +106,15 @@
       "message_id": 75,
       "t0": 1798091167449,
       "notified": true
+    },
+    {
+      "run_id": "51526118069",
+      "mode": "full",
+      "zip": "nadiya_nasta_part2_remotion.zip",
+      "chat_id": -1005788300892,
+      "message_id": 88,
+      "t0": 1798093408424,
+      "notified": false
     }
   ],
   "main_group_id": "-1005788300892",
