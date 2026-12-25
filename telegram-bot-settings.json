@@ -169,6 +169,15 @@
       "message_id": 122,
       "t0": 1798218222141,
       "notified": true
+    },
+    {
+      "run_id": "51821905064",
+      "mode": "full",
+      "zip": "char_bochorer_boro_bou_part1_v3_skill_master.zip",
+      "chat_id": -1005788300892,
+      "message_id": 125,
+      "t0": 1798219669193,
+      "notified": false
     }
   ],
   "main_group_id": "-1005788300892",
