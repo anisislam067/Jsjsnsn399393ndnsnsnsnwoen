@@ -3,15 +3,6 @@
   "audio_channel_id": "-1005740527175",
   "runs": [
     {
-      "run_id": "51517442357",
-      "mode": "full",
-      "zip": "nadiya_nasta_part1_v2_fixed.zip",
-      "chat_id": -1005788300892,
-      "message_id": 71,
-      "t0": 1798089882732,
-      "notified": true
-    },
-    {
       "run_id": "51520552918",
       "mode": "full",
       "zip": "nadiya_nasta_part1_v3_fixed.zip",
@@ -180,6 +171,15 @@
       "chat_id": -1005788300892,
       "message_id": 172,
       "t0": 1798286541148,
+      "notified": false
+    },
+    {
+      "run_id": "51944899835",
+      "mode": "full",
+      "zip": "char_bochorer_boro_bou_part2_remotion.zip",
+      "chat_id": -1005788300892,
+      "message_id": 174,
+      "t0": 1798286567320,
       "notified": false
     }
   ],
