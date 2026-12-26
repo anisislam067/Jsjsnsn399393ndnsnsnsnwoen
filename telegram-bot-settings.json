@@ -171,7 +171,7 @@
       "chat_id": -1005788300892,
       "message_id": 172,
       "t0": 1798286541148,
-      "notified": false
+      "notified": true
     },
     {
       "run_id": "51944899835",
@@ -180,7 +180,7 @@
       "chat_id": -1005788300892,
       "message_id": 174,
       "t0": 1798286567320,
-      "notified": false
+      "notified": true
     }
   ],
   "main_group_id": "-1005788300892",
