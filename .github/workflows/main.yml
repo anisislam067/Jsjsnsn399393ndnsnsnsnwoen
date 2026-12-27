@@ -114,7 +114,7 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /template/
+            /.github/workflows/
       - name: Record Start Time
         id: starttime
         run: |
@@ -220,15 +220,7 @@ jobs:
         run: |
           mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public"
 
-          if [ -d "template" ]; then
-            rsync -a --ignore-existing template/ "$PROJECT_DIR/"
-            echo "✅ Missing template & 62-character master files injected."
-          fi
-
-          if [ -d "shared_assets" ]; then
-            rsync -a --ignore-existing shared_assets/ "$PROJECT_DIR/public/"
-            echo "✅ Original shared_assets injected into $PROJECT_DIR/public/"
-          fi
+          echo "✅ Self-contained ZIP mode: GitHub-এর template/ ও shared_assets/ ছাড়াই চলবে।"
       - name: Detect Video Resolution & Composition ID
         id: detect
         env:
@@ -426,8 +418,6 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /${{ needs.prepare.outputs.zip_file }}
-            /template/
-            /shared_assets/
       - name: Record Start Time
         run: echo "START_TS=${{ needs.prepare.outputs.start_ts }}" >> $GITHUB_ENV
       - name: Setup Node.js
@@ -520,27 +510,19 @@ jobs:
         run: |
           mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public"
 
-          if [ -d "template" ]; then
-            rsync -a --ignore-existing template/ "$PROJECT_DIR/"
-            echo "✅ Missing template & 62-character master files injected."
-          fi
-
-          if [ -d "shared_assets" ]; then
-            rsync -a --ignore-existing shared_assets/ "$PROJECT_DIR/public/"
-            echo "✅ Original shared_assets injected into $PROJECT_DIR/public/"
-          fi
+          echo "✅ Self-contained ZIP mode: GitHub-এর template/ ও shared_assets/ ছাড়াই চলবে।"
       - name: Install & Force-Lock Custom Bangla Font (Strong Fontconfig + Unshadow)
         run: |
           command -v fc-query >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq fontconfig)
 
-          FONT_SRC="shared_assets/Li Kaium Simanto Unicode.ttf"
+          FONT_SRC="$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf"
           if [ ! -f "$FONT_SRC" ]; then
-            FONT_SRC=$(find shared_assets -maxdepth 3 -iname "*kaium*.ttf" | head -n 1 || true)
+            FONT_SRC=$(find "$PROJECT_DIR/public" -maxdepth 3 -iname "*kaium*.ttf" | head -n 1 || true)
           fi
 
           if [ -z "$FONT_SRC" ] || [ ! -f "$FONT_SRC" ]; then
-            echo "❌ Li Kaium Simanto Unicode.ttf পাওয়া যায়নি!"
-            ls -la shared_assets/ || true
+            echo "❌ ZIP-এর ভেতরে public/Li Kaium Simanto Unicode.ttf পাওয়া যায়নি!"
+            ls -la "$PROJECT_DIR/public/" || true
             exit 1
           fi
 
@@ -551,9 +533,13 @@ jobs:
             exit 1
           fi
 
-          # ১) public/ ফোল্ডারে স্পেসসহ ও স্পেসছাড়া দুই নামেই কপি
-          cp -f "$FONT_SRC" "$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf"
-          cp -f "$FONT_SRC" "$PROJECT_DIR/public/LiKaiumSimantoUnicode.ttf"
+          # ১) public/ ফোল্ডারে স্পেসসহ ও স্পেসছাড়া দুই নামেই কপি (same-file safe)
+          if [ "$(realpath "$FONT_SRC")" != "$(realpath -m "$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf")" ]; then
+            cp -f "$FONT_SRC" "$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf"
+          fi
+          if [ "$(realpath "$FONT_SRC")" != "$(realpath -m "$PROJECT_DIR/public/LiKaiumSimantoUnicode.ttf")" ]; then
+            cp -f "$FONT_SRC" "$PROJECT_DIR/public/LiKaiumSimantoUnicode.ttf"
+          fi
 
           # ২) Ubuntu সিস্টেম ফন্টে ইনস্টল
           sudo mkdir -p /usr/local/share/fonts/sfa
@@ -1188,8 +1174,6 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /${{ needs.prepare.outputs.zip_file }}
-            /template/
-            /shared_assets/
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -1280,27 +1264,19 @@ jobs:
         run: |
           mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public"
 
-          if [ -d "template" ]; then
-            rsync -a --ignore-existing template/ "$PROJECT_DIR/"
-            echo "✅ Missing template & 62-character master files injected."
-          fi
-
-          if [ -d "shared_assets" ]; then
-            rsync -a --ignore-existing shared_assets/ "$PROJECT_DIR/public/"
-            echo "✅ Original shared_assets injected into $PROJECT_DIR/public/"
-          fi
+          echo "✅ Self-contained ZIP mode: GitHub-এর template/ ও shared_assets/ ছাড়াই চলবে।"
       - name: Install & Force-Lock Custom Bangla Font (Strong Fontconfig + Unshadow)
         run: |
           command -v fc-query >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq fontconfig)
 
-          FONT_SRC="shared_assets/Li Kaium Simanto Unicode.ttf"
+          FONT_SRC="$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf"
           if [ ! -f "$FONT_SRC" ]; then
-            FONT_SRC=$(find shared_assets -maxdepth 3 -iname "*kaium*.ttf" | head -n 1 || true)
+            FONT_SRC=$(find "$PROJECT_DIR/public" -maxdepth 3 -iname "*kaium*.ttf" | head -n 1 || true)
           fi
 
           if [ -z "$FONT_SRC" ] || [ ! -f "$FONT_SRC" ]; then
-            echo "❌ Li Kaium Simanto Unicode.ttf পাওয়া যায়নি!"
-            ls -la shared_assets/ || true
+            echo "❌ ZIP-এর ভেতরে public/Li Kaium Simanto Unicode.ttf পাওয়া যায়নি!"
+            ls -la "$PROJECT_DIR/public/" || true
             exit 1
           fi
 
@@ -1311,9 +1287,13 @@ jobs:
             exit 1
           fi
 
-          # ১) public/ ফোল্ডারে স্পেসসহ ও স্পেসছাড়া দুই নামেই কপি
-          cp -f "$FONT_SRC" "$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf"
-          cp -f "$FONT_SRC" "$PROJECT_DIR/public/LiKaiumSimantoUnicode.ttf"
+          # ১) public/ ফোল্ডারে স্পেসসহ ও স্পেসছাড়া দুই নামেই কপি (same-file safe)
+          if [ "$(realpath "$FONT_SRC")" != "$(realpath -m "$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf")" ]; then
+            cp -f "$FONT_SRC" "$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf"
+          fi
+          if [ "$(realpath "$FONT_SRC")" != "$(realpath -m "$PROJECT_DIR/public/LiKaiumSimantoUnicode.ttf")" ]; then
+            cp -f "$FONT_SRC" "$PROJECT_DIR/public/LiKaiumSimantoUnicode.ttf"
+          fi
 
           # ২) Ubuntu সিস্টেম ফন্টে ইনস্টল
           sudo mkdir -p /usr/local/share/fonts/sfa
