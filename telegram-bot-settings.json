@@ -3,15 +3,6 @@
   "audio_channel_id": "-1005740527175",
   "runs": [
     {
-      "run_id": "51927223757",
-      "mode": "full",
-      "zip": "char_bochorer_boro_bou_p1_v2_fixed.zip",
-      "chat_id": -1005788300892,
-      "message_id": 156,
-      "t0": 1798276721376,
-      "notified": true
-    },
-    {
       "run_id": "51929297513",
       "mode": "full",
       "zip": "char_bochorer_boro_bou_p1_v3_fixed.zip",
@@ -181,6 +172,15 @@
       "message_id": 247,
       "t0": 1798436796916,
       "notified": true
+    },
+    {
+      "run_id": "52234684243",
+      "mode": "full",
+      "zip": "nijer_ghorei_bojha_part1_remotion (2).zip",
+      "chat_id": -1005788300892,
+      "message_id": 250,
+      "t0": 1798437026891,
+      "notified": false
     }
   ],
   "main_group_id": "-1005788300892",
