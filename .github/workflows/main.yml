@@ -418,6 +418,9 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /${{ needs.prepare.outputs.zip_file }}
+            /shared_assets/
+            /*Kaium*.ttf
+            /*kaium*.ttf
       - name: Record Start Time
         run: echo "START_TS=${{ needs.prepare.outputs.start_ts }}" >> $GITHUB_ENV
       - name: Setup Node.js
@@ -1180,6 +1183,9 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /${{ needs.prepare.outputs.zip_file }}
+            /shared_assets/
+            /*Kaium*.ttf
+            /*kaium*.ttf
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
