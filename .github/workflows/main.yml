@@ -1,10 +1,3 @@
-# v15 (62-char charSvgData.ts Auto-Merge):
-#  - grid-chunk ও render-এর sparse-checkout-এ /template/ যোগ করা হয়েছে।
-#  - Inject ধাপে ZIP-এ src/charSvgData.ts না থাকলে GitHub repo-র
-#    template/src/charSvgData.ts অটো-ইনজেক্ট হবে (আর পুরনো self-contained
-#    Direction A ZIP-ও আগের মতোই চলবে)।
-#  - বাকি সব v10/v11/v14 হুবহু অক্ষত (blobless sparse, cache, font lock,
-#    sanitize_name, 10/15/20 chunks, Release + Telegram group + upz বাটন)।
 # v10: বসের যাচাইয়ে v9 GitHub-এ প্রমাণিত — checkout ~1s, একই ZIP grid PDF
 # 1m52s (আগে parallel 5m22s / এক মেশিন 2m19s)। v10-এ শুধু দুটো বদল:
 #  - শেষের "Upload Output Artifact" ধাপ বাদ (grid-join + join দুই জায়গাতেই)।
@@ -226,7 +219,8 @@ jobs:
       - name: Inject Template Boilerplate & Shared Assets
         run: |
           mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public"
-          echo "✅ prepare ধাপ: ZIP থেকে মেটাডেটা পড়া হচ্ছে (charSvgData.ts ও ফন্ট chunk মেশিনে অটো-ইনজেক্ট হবে)।"
+
+          echo "✅ Self-contained ZIP mode: GitHub-এর template/ ও shared_assets/ ছাড়াই চলবে।"
       - name: Detect Video Resolution & Composition ID
         id: detect
         env:
@@ -424,7 +418,6 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /${{ needs.prepare.outputs.zip_file }}
-            /template/
             /shared_assets/
             /*Kaium*.ttf
             /*kaium*.ttf
@@ -516,37 +509,11 @@ jobs:
           echo "pdf_name=$PDF_NAME" >> $GITHUB_OUTPUT
           echo "📄 PDF-এর নাম হবে ZIP-এর নামে: $PDF_NAME"
           echo "✅ Detected Project Dir: $PROJECT_DIR ($PROJECT_NAME)"
-      - name: Inject Template Boilerplate & Shared Assets (62-Char Auto-Merge)
+      - name: Inject Template Boilerplate & Shared Assets
         run: |
           mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public"
-          if [ ! -f "$PROJECT_DIR/src/charSvgData.ts" ]; then
-            if [ -f "template/src/charSvgData.ts" ]; then
-              cp -f "template/src/charSvgData.ts" "$PROJECT_DIR/src/charSvgData.ts"
-              echo "✅ GitHub template/src/charSvgData.ts অটো-ইনজেক্ট করা হয়েছে ($(stat -c%s "$PROJECT_DIR/src/charSvgData.ts") bytes)"
-            elif [ -f "shared_assets/charSvgData.ts" ]; then
-              cp -f "shared_assets/charSvgData.ts" "$PROJECT_DIR/src/charSvgData.ts"
-              echo "✅ GitHub shared_assets/charSvgData.ts অটো-ইনজেক্ট করা হয়েছে ($(stat -c%s "$PROJECT_DIR/src/charSvgData.ts") bytes)"
-            else
-              echo "ℹ️ template/src/charSvgData.ts পাওয়া যায়নি (self-contained ZIP হলে সমস্যা নেই)"
-            fi
-          else
-            echo "✅ ZIP-এর ভেতরেই src/charSvgData.ts আছে — সেটাই রাখা হলো"
-          fi
-          # প্রজেক্ট charSvgData ইমপোর্ট করলে ফাইলটি সত্যিই আছে কিনা যাচাই
-          if grep -Eq "from ['\"][^'\"]*charSvgData['\"]" "$PROJECT_DIR/src/"*.ts "$PROJECT_DIR/src/"*.tsx 2>/dev/null; then
-            if [ ! -f "$PROJECT_DIR/src/charSvgData.ts" ]; then
-              echo "❌ প্রজেক্ট charSvgData ইমপোর্ট করেছে কিন্তু GitHub-এ template/src/charSvgData.ts পাওয়া যায়নি!"
-              exit 1
-            fi
-          fi
-          # মিসিং থাকলে শুধু সাধারণ বয়লারপ্লেট কপি (ZIP-এর ফাইল কখনো ওভাররাইট নয়)
-          for f in package.json tsconfig.json remotion.config.ts src/index.ts; do
-            if [ ! -f "$PROJECT_DIR/$f" ] && [ -f "template/$f" ]; then
-              mkdir -p "$(dirname "$PROJECT_DIR/$f")"
-              cp -f "template/$f" "$PROJECT_DIR/$f"
-              echo "✅ template/$f ইনজেক্ট করা হয়েছে"
-            fi
-          done
+
+          echo "✅ Self-contained ZIP mode: GitHub-এর template/ ও shared_assets/ ছাড়াই চলবে।"
       - name: Install & Force-Lock Custom Bangla Font (Strong Fontconfig + Unshadow)
         run: |
           command -v fc-query >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq fontconfig)
@@ -1216,7 +1183,6 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /${{ needs.prepare.outputs.zip_file }}
-            /template/
             /shared_assets/
             /*Kaium*.ttf
             /*kaium*.ttf
@@ -1306,37 +1272,11 @@ jobs:
           echo "pdf_name=$PDF_NAME" >> $GITHUB_OUTPUT
           echo "📄 PDF-এর নাম হবে ZIP-এর নামে: $PDF_NAME"
           echo "✅ Detected Project Dir: $PROJECT_DIR ($PROJECT_NAME)"
-      - name: Inject Template Boilerplate & Shared Assets (62-Char Auto-Merge)
+      - name: Inject Template Boilerplate & Shared Assets
         run: |
           mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public"
-          if [ ! -f "$PROJECT_DIR/src/charSvgData.ts" ]; then
-            if [ -f "template/src/charSvgData.ts" ]; then
-              cp -f "template/src/charSvgData.ts" "$PROJECT_DIR/src/charSvgData.ts"
-              echo "✅ GitHub template/src/charSvgData.ts অটো-ইনজেক্ট করা হয়েছে ($(stat -c%s "$PROJECT_DIR/src/charSvgData.ts") bytes)"
-            elif [ -f "shared_assets/charSvgData.ts" ]; then
-              cp -f "shared_assets/charSvgData.ts" "$PROJECT_DIR/src/charSvgData.ts"
-              echo "✅ GitHub shared_assets/charSvgData.ts অটো-ইনজেক্ট করা হয়েছে ($(stat -c%s "$PROJECT_DIR/src/charSvgData.ts") bytes)"
-            else
-              echo "ℹ️ template/src/charSvgData.ts পাওয়া যায়নি (self-contained ZIP হলে সমস্যা নেই)"
-            fi
-          else
-            echo "✅ ZIP-এর ভেতরেই src/charSvgData.ts আছে — সেটাই রাখা হলো"
-          fi
-          # প্রজেক্ট charSvgData ইমপোর্ট করলে ফাইলটি সত্যিই আছে কিনা যাচাই
-          if grep -Eq "from ['\"][^'\"]*charSvgData['\"]" "$PROJECT_DIR/src/"*.ts "$PROJECT_DIR/src/"*.tsx 2>/dev/null; then
-            if [ ! -f "$PROJECT_DIR/src/charSvgData.ts" ]; then
-              echo "❌ প্রজেক্ট charSvgData ইমপোর্ট করেছে কিন্তু GitHub-এ template/src/charSvgData.ts পাওয়া যায়নি!"
-              exit 1
-            fi
-          fi
-          # মিসিং থাকলে শুধু সাধারণ বয়লারপ্লেট কপি (ZIP-এর ফাইল কখনো ওভাররাইট নয়)
-          for f in package.json tsconfig.json remotion.config.ts src/index.ts; do
-            if [ ! -f "$PROJECT_DIR/$f" ] && [ -f "template/$f" ]; then
-              mkdir -p "$(dirname "$PROJECT_DIR/$f")"
-              cp -f "template/$f" "$PROJECT_DIR/$f"
-              echo "✅ template/$f ইনজেক্ট করা হয়েছে"
-            fi
-          done
+
+          echo "✅ Self-contained ZIP mode: GitHub-এর template/ ও shared_assets/ ছাড়াই চলবে।"
       - name: Install & Force-Lock Custom Bangla Font (Strong Fontconfig + Unshadow)
         run: |
           command -v fc-query >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq fontconfig)
