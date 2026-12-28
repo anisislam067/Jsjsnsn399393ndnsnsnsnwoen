@@ -517,7 +517,13 @@ jobs:
 
           FONT_SRC="$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf"
           if [ ! -f "$FONT_SRC" ]; then
-            FONT_SRC=$(find "$PROJECT_DIR/public" -maxdepth 3 -iname "*kaium*.ttf" | head -n 1 || true)
+            FONT_SRC=$(find "$PROJECT_DIR/public" -maxdepth 3 -iname "*kaium*.ttf" 2>/dev/null | head -n 1 || true)
+          fi
+          if [ -z "$FONT_SRC" ] || [ ! -f "$FONT_SRC" ]; then
+            FONT_SRC=$(find shared_assets . -maxdepth 3 -iname "*kaium*.ttf" 2>/dev/null | head -n 1 || true)
+            if [ -n "$FONT_SRC" ] && [ -f "$FONT_SRC" ]; then
+              echo "✅ Chat-Mode ZIP fallback: Repo থেকে ফন্ট পাওয়া গেছে → $FONT_SRC"
+            fi
           fi
 
           if [ -z "$FONT_SRC" ] || [ ! -f "$FONT_SRC" ]; then
@@ -1271,7 +1277,13 @@ jobs:
 
           FONT_SRC="$PROJECT_DIR/public/Li Kaium Simanto Unicode.ttf"
           if [ ! -f "$FONT_SRC" ]; then
-            FONT_SRC=$(find "$PROJECT_DIR/public" -maxdepth 3 -iname "*kaium*.ttf" | head -n 1 || true)
+            FONT_SRC=$(find "$PROJECT_DIR/public" -maxdepth 3 -iname "*kaium*.ttf" 2>/dev/null | head -n 1 || true)
+          fi
+          if [ -z "$FONT_SRC" ] || [ ! -f "$FONT_SRC" ]; then
+            FONT_SRC=$(find shared_assets . -maxdepth 3 -iname "*kaium*.ttf" 2>/dev/null | head -n 1 || true)
+            if [ -n "$FONT_SRC" ] && [ -f "$FONT_SRC" ]; then
+              echo "✅ Chat-Mode ZIP fallback: Repo থেকে ফন্ট পাওয়া গেছে → $FONT_SRC"
+            fi
           fi
 
           if [ -z "$FONT_SRC" ] || [ ! -f "$FONT_SRC" ]; then
