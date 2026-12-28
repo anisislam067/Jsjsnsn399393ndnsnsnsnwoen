@@ -3,15 +3,6 @@
   "audio_channel_id": "-1005740527175",
   "runs": [
     {
-      "run_id": "52118280366",
-      "mode": "full",
-      "zip": "nijer_ghorei_bojha_p1_v84_fixed.zip",
-      "chat_id": -1005788300892,
-      "message_id": 224,
-      "t0": 1798379438521,
-      "notified": true
-    },
-    {
       "run_id": "52122628194",
       "mode": "full",
       "zip": "nijer_ghorei_bojha_p1_v85_fixed.zip",
@@ -180,6 +171,15 @@
       "chat_id": -1005788300892,
       "message_id": 310,
       "t0": 1798488354563,
+      "notified": false
+    },
+    {
+      "run_id": "52375747408",
+      "mode": "draft",
+      "zip": "nijer_ghorei_bojha_part1_v95_master20.zip",
+      "chat_id": -1005788300892,
+      "message_id": 313,
+      "t0": 1798488519471,
       "notified": false
     }
   ],
