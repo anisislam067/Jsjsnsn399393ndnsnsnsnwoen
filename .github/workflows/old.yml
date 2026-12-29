@@ -39,7 +39,7 @@
 #    একে একে আপলোডে মাপা 84s লেগেছিল।
 # সতর্কতা: GitHub-এ এখনো পরীক্ষা হয়নি। প্রথম রানে cache তৈরি হবে (v8-এর
 # মতোই), checkout-এর লাভ প্রথম রান থেকেই পাওয়ার কথা।
-name: Render Sepia Remotion Video
+name: Render Sepia Remotion Video old
 
 on:
   workflow_dispatch:
