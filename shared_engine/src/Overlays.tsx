@@ -168,7 +168,9 @@ export const PopupCardLayer: React.FC<{ popups?: PopupSpec[]; currentSec: number
     'mid-right': [STAGE_W - 165, 250],
   };
   const [px, py] = posCoords[active.pos || 'upper-right'] || [STAGE_W - 175, 132];
-  const maxChars = Math.max(active.value.length, (active.label || '').length);
+  const valueText = (active as any).text ?? String((active as any).value ?? '');
+  const labelText = (active as any).subtext ?? (active as any).label ?? '';
+  const maxChars = Math.max(valueText.length, labelText.length);
   const boxW = Math.max(195, Math.min(340, maxChars * 16 + 86));
 
   const renderByKind = () => {
@@ -192,10 +194,10 @@ export const PopupCardLayer: React.FC<{ popups?: PopupSpec[]; currentSec: number
             strokeLinecap="round"
           />
           <text x="16" y="-6" textAnchor="middle" fill="#F2D89B" fontSize="18" fontWeight="700" fontFamily={FONT}>
-            {active.label || 'সময়'}
+            {labelText || 'সময়'}
           </text>
           <text x="16" y="22" textAnchor="middle" fill="#FFFFFF" fontSize="26" fontWeight="700" fontFamily={FONT}>
-            {active.value}
+            {valueText}
           </text>
         </g>
       );
@@ -212,11 +214,11 @@ export const PopupCardLayer: React.FC<{ popups?: PopupSpec[]; currentSec: number
           <circle cx={-boxW / 2 + 34} cy="-48" r="5" fill="#D4DCE2" stroke="#3A2418" strokeWidth="1.8" />
           <circle cx={boxW / 2 - 34} cy="-48" r="5" fill="#D4DCE2" stroke="#3A2418" strokeWidth="1.8" />
           <text x="0" y="-26" textAnchor="middle" fill="#FFFFFF" fontSize="18" fontWeight="700" fontFamily={FONT}>
-            {active.label || 'সময়কাল'}
+            {labelText || 'সময়কাল'}
           </text>
           <ellipse cx="0" cy="15" rx={boxW * 0.34} ry="22" fill="none" stroke="#C9312B" strokeWidth="3" strokeDasharray="160" strokeDashoffset={dashOffset} />
           <text x="0" y="24" textAnchor="middle" fill="#2B1F16" fontSize="28" fontWeight="700" fontFamily={FONT}>
-            {active.value}
+            {valueText}
           </text>
         </g>
       );
@@ -228,10 +230,10 @@ export const PopupCardLayer: React.FC<{ popups?: PopupSpec[]; currentSec: number
           <rect x={-boxW / 2} y="-44" width={boxW} height="86" rx="12" fill="#2C221B" stroke="#E8B959" strokeWidth="3.2" />
           <line x1={-boxW / 2} y1="0" x2={boxW / 2} y2="0" stroke="#18120E" strokeWidth="2" />
           <text x="0" y="-12" textAnchor="middle" fill="#E8B959" fontSize="18" fontWeight="700" fontFamily={FONT}>
-            {active.label || 'বছর'}
+            {labelText || 'বছর'}
           </text>
           <text x="0" y="26" textAnchor="middle" fill="#FFFDF6" fontSize="28" fontWeight="700" fontFamily={FONT}>
-            {active.value}
+            {valueText}
           </text>
         </g>
       );
@@ -246,10 +248,10 @@ export const PopupCardLayer: React.FC<{ popups?: PopupSpec[]; currentSec: number
             ৳
           </text>
           <text x="28" y="-10" textAnchor="middle" fill="#2E5942" fontSize="19" fontWeight="700" fontFamily={FONT}>
-            {active.label || 'টাকা'}
+            {labelText || 'টাকা'}
           </text>
           <text x="28" y="26" textAnchor="middle" fill="#B52A22" fontSize="30" fontWeight="700" fontFamily={FONT}>
-            {active.value}
+            {valueText}
           </text>
         </g>
       );
@@ -264,10 +266,10 @@ export const PopupCardLayer: React.FC<{ popups?: PopupSpec[]; currentSec: number
             বনাম
           </text>
           <text x={-boxW / 4 - 6} y="8" textAnchor="middle" fill="#1E4D7B" fontSize="21" fontWeight="700" fontFamily={FONT}>
-            {active.label || ''}
+            {labelText}
           </text>
           <text x={boxW / 4 + 6} y="8" textAnchor="middle" fill="#C92A2A" fontSize="21" fontWeight="700" fontFamily={FONT}>
-            {active.value}
+            {valueText}
           </text>
         </g>
       );
@@ -284,10 +286,10 @@ export const PopupCardLayer: React.FC<{ popups?: PopupSpec[]; currentSec: number
           </text>
         </g>
         <text x="16" y="-6" textAnchor="middle" fill="#5A3921" fontSize="18" fontWeight="700" fontFamily={FONT}>
-          {active.label || 'তথ্য'}
+          {labelText || 'তথ্য'}
         </text>
         <text x="16" y="23" textAnchor="middle" fill="#C92A2A" fontSize="26" fontWeight="700" fontFamily={FONT}>
-          {active.value}
+          {valueText}
         </text>
       </g>
     );
