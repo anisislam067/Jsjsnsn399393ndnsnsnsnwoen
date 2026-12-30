@@ -237,21 +237,21 @@ jobs:
           mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public/sfx"
           if [ -d "shared_engine" ]; then
             python3 - << 'PYEOF'
-            import os, shutil
-            src_root = "shared_engine"
-            dst_root = os.environ["PROJECT_DIR"]
-            copied = []
-            for root, _, files in os.walk(src_root):
-                for fn in files:
-                    if fn == "README.md":
-                        continue
-                    rel = os.path.relpath(os.path.join(root, fn), src_root)
-                    dst = os.path.join(dst_root, rel)
-                    if not os.path.exists(dst):
-                        os.makedirs(os.path.dirname(dst), exist_ok=True)
-                        shutil.copy2(os.path.join(root, fn), dst)
-                        copied.append(rel)
-            print(f"✅ Shared Engine injected ({len(copied)} files): {copied}")
+          import os, shutil
+          src_root = "shared_engine"
+          dst_root = os.environ["PROJECT_DIR"]
+          copied = []
+          for root, _, files in os.walk(src_root):
+              for fn in files:
+                  if fn == "README.md":
+                      continue
+                  rel = os.path.relpath(os.path.join(root, fn), src_root)
+                  dst = os.path.join(dst_root, rel)
+                  if not os.path.exists(dst):
+                      os.makedirs(os.path.dirname(dst), exist_ok=True)
+                      shutil.copy2(os.path.join(root, fn), dst)
+                      copied.append(rel)
+          print(f"✅ Shared Engine injected ({len(copied)} files): {copied}")
           PYEOF
           else
             echo "✅ Self-contained ZIP mode: shared_engine/ পাওয়া যায়নি, ZIP-এর ফাইল দিয়েই চলবে।"
@@ -550,21 +550,21 @@ jobs:
           mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public/sfx"
           if [ -d "shared_engine" ]; then
             python3 - << 'PYEOF'
-            import os, shutil
-            src_root = "shared_engine"
-            dst_root = os.environ["PROJECT_DIR"]
-            copied = []
-            for root, _, files in os.walk(src_root):
-                for fn in files:
-                    if fn == "README.md":
-                        continue
-                    rel = os.path.relpath(os.path.join(root, fn), src_root)
-                    dst = os.path.join(dst_root, rel)
-                    if not os.path.exists(dst):
-                        os.makedirs(os.path.dirname(dst), exist_ok=True)
-                        shutil.copy2(os.path.join(root, fn), dst)
-                        copied.append(rel)
-            print(f"✅ Shared Engine injected ({len(copied)} files): {copied}")
+          import os, shutil
+          src_root = "shared_engine"
+          dst_root = os.environ["PROJECT_DIR"]
+          copied = []
+          for root, _, files in os.walk(src_root):
+              for fn in files:
+                  if fn == "README.md":
+                      continue
+                  rel = os.path.relpath(os.path.join(root, fn), src_root)
+                  dst = os.path.join(dst_root, rel)
+                  if not os.path.exists(dst):
+                      os.makedirs(os.path.dirname(dst), exist_ok=True)
+                      shutil.copy2(os.path.join(root, fn), dst)
+                      copied.append(rel)
+          print(f"✅ Shared Engine injected ({len(copied)} files): {copied}")
           PYEOF
           else
             echo "✅ Self-contained ZIP mode: shared_engine/ পাওয়া যায়নি, ZIP-এর ফাইল দিয়েই চলবে।"
@@ -1350,21 +1350,21 @@ jobs:
           mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public/sfx"
           if [ -d "shared_engine" ]; then
             python3 - << 'PYEOF'
-            import os, shutil
-            src_root = "shared_engine"
-            dst_root = os.environ["PROJECT_DIR"]
-            copied = []
-            for root, _, files in os.walk(src_root):
-                for fn in files:
-                    if fn == "README.md":
-                        continue
-                    rel = os.path.relpath(os.path.join(root, fn), src_root)
-                    dst = os.path.join(dst_root, rel)
-                    if not os.path.exists(dst):
-                        os.makedirs(os.path.dirname(dst), exist_ok=True)
-                        shutil.copy2(os.path.join(root, fn), dst)
-                        copied.append(rel)
-            print(f"✅ Shared Engine injected ({len(copied)} files): {copied}")
+          import os, shutil
+          src_root = "shared_engine"
+          dst_root = os.environ["PROJECT_DIR"]
+          copied = []
+          for root, _, files in os.walk(src_root):
+              for fn in files:
+                  if fn == "README.md":
+                      continue
+                  rel = os.path.relpath(os.path.join(root, fn), src_root)
+                  dst = os.path.join(dst_root, rel)
+                  if not os.path.exists(dst):
+                      os.makedirs(os.path.dirname(dst), exist_ok=True)
+                      shutil.copy2(os.path.join(root, fn), dst)
+                      copied.append(rel)
+          print(f"✅ Shared Engine injected ({len(copied)} files): {copied}")
           PYEOF
           else
             echo "✅ Self-contained ZIP mode: shared_engine/ পাওয়া যায়নি, ZIP-এর ফাইল দিয়েই চলবে।"
