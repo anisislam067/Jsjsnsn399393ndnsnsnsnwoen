@@ -3,15 +3,6 @@
   "audio_channel_id": "-1005740527175",
   "runs": [
     {
-      "run_id": "52371816621",
-      "mode": "draft",
-      "zip": "nijer_ghorei_bojha_part1_v94_charsvg_fixed.zip",
-      "chat_id": -1005788300892,
-      "message_id": 307,
-      "t0": 1798487155329,
-      "notified": true
-    },
-    {
       "run_id": "52375278516",
       "mode": "full",
       "zip": "nijer_ghorei_bojha_part1_v95_master20.zip",
@@ -181,6 +172,15 @@
       "message_id": 401,
       "t0": 1798588302863,
       "notified": true
+    },
+    {
+      "run_id": "52719619278",
+      "mode": "draft",
+      "zip": "bekar_notun_shami_part1_remotion (1).zip",
+      "chat_id": -1005788300892,
+      "message_id": 404,
+      "t0": 1798622264467,
+      "notified": false
     }
   ],
   "main_group_id": "-1005788300892",
