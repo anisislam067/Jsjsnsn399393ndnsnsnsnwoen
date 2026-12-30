@@ -1,3 +1,9 @@
+# v11: Shared Core Engine Auto-Merge + Quota-Saver Grid PDF (6/9 shots per page)
+#  - shared_engine/ ফোল্ডার থাকলে Lite Story ZIP (শুধু Root.tsx, castConfig.ts,
+#    Backgrounds.tsx, fullData.ts, public/voice.mp3) অটোমেটিক কোর ইঞ্জিনের সাথে
+#    মার্জ হয়ে রেন্ডার হবে (ZIP-এ কোনো ফাইল থাকলে ZIP-এর ফাইলই প্রাধান্য পাবে)।
+#  - grid_per_page অপশন যোগ (default: 6 = 3x2 গ্রিড, যাতে ১০০ শট মাত্র ১৭ পেজেই
+#    ধরে এবং AI অডিটে ৭০% কম লিমিট খরচ হয়; চাইলে 2 বা 9 বেছে নেওয়া যাবে)।
 # v10: বসের যাচাইয়ে v9 GitHub-এ প্রমাণিত — checkout ~1s, একই ZIP grid PDF
 # 1m52s (আগে parallel 5m22s / এক মেশিন 2m19s)। v10-এ শুধু দুটো বদল:
 #  - শেষের "Upload Output Artifact" ধাপ বাদ (grid-join + join দুই জায়গাতেই)।
@@ -72,6 +78,15 @@ on:
           - '10'
           - '15'
           - '20'
+      grid_per_page:
+        description: 'Grid PDF-এ প্রতি পেজে কয়টি শট থাকবে (6 = কম লিমিট খরচ, 2 = বড় সাইজ)'
+        required: false
+        default: '6'
+        type: choice
+        options:
+          - '6'
+          - '9'
+          - '2'
 
 permissions:
   contents: write
@@ -115,6 +130,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/workflows/
+            /shared_engine/
       - name: Record Start Time
         id: starttime
         run: |
@@ -216,11 +232,30 @@ jobs:
           echo "pdf_name=$PDF_NAME" >> $GITHUB_OUTPUT
           echo "📄 PDF-এর নাম হবে ZIP-এর নামে: $PDF_NAME"
           echo "✅ Detected Project Dir: $PROJECT_DIR ($PROJECT_NAME)"
-      - name: Inject Template Boilerplate & Shared Assets
+      - name: Inject Shared Core Engine (ZIP ফাইল থাকলে ZIP-টাই প্রাধান্য পাবে)
         run: |
-          mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public"
-
-          echo "✅ Self-contained ZIP mode: GitHub-এর template/ ও shared_assets/ ছাড়াই চলবে।"
+          mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public/sfx"
+          if [ -d "shared_engine" ]; then
+            python3 - << 'PYEOF'
+            import os, shutil
+            src_root = "shared_engine"
+            dst_root = os.environ["PROJECT_DIR"]
+            copied = []
+            for root, _, files in os.walk(src_root):
+                for fn in files:
+                    if fn == "README.md":
+                        continue
+                    rel = os.path.relpath(os.path.join(root, fn), src_root)
+                    dst = os.path.join(dst_root, rel)
+                    if not os.path.exists(dst):
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        shutil.copy2(os.path.join(root, fn), dst)
+                        copied.append(rel)
+            print(f"✅ Shared Engine injected ({len(copied)} files): {copied}")
+            PYEOF
+          else
+            echo "✅ Self-contained ZIP mode: shared_engine/ পাওয়া যায়নি, ZIP-এর ফাইল দিয়েই চলবে।"
+          fi
       - name: Detect Video Resolution & Composition ID
         id: detect
         env:
@@ -419,6 +454,7 @@ jobs:
           sparse-checkout: |
             /${{ needs.prepare.outputs.zip_file }}
             /shared_assets/
+            /shared_engine/
             /*Kaium*.ttf
             /*kaium*.ttf
       - name: Record Start Time
@@ -509,11 +545,30 @@ jobs:
           echo "pdf_name=$PDF_NAME" >> $GITHUB_OUTPUT
           echo "📄 PDF-এর নাম হবে ZIP-এর নামে: $PDF_NAME"
           echo "✅ Detected Project Dir: $PROJECT_DIR ($PROJECT_NAME)"
-      - name: Inject Template Boilerplate & Shared Assets
+      - name: Inject Shared Core Engine (ZIP ফাইল থাকলে ZIP-টাই প্রাধান্য পাবে)
         run: |
-          mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public"
-
-          echo "✅ Self-contained ZIP mode: GitHub-এর template/ ও shared_assets/ ছাড়াই চলবে।"
+          mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public/sfx"
+          if [ -d "shared_engine" ]; then
+            python3 - << 'PYEOF'
+            import os, shutil
+            src_root = "shared_engine"
+            dst_root = os.environ["PROJECT_DIR"]
+            copied = []
+            for root, _, files in os.walk(src_root):
+                for fn in files:
+                    if fn == "README.md":
+                        continue
+                    rel = os.path.relpath(os.path.join(root, fn), src_root)
+                    dst = os.path.join(dst_root, rel)
+                    if not os.path.exists(dst):
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        shutil.copy2(os.path.join(root, fn), dst)
+                        copied.append(rel)
+            print(f"✅ Shared Engine injected ({len(copied)} files): {copied}")
+            PYEOF
+          else
+            echo "✅ Self-contained ZIP mode: shared_engine/ পাওয়া যায়নি, ZIP-এর ফাইল দিয়েই চলবে।"
+          fi
       - name: Install & Force-Lock Custom Bangla Font (Strong Fontconfig + Unshadow)
         run: |
           command -v fc-query >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq fontconfig)
@@ -887,6 +942,7 @@ jobs:
           FULL_H: ${{ needs.prepare.outputs.full_h }}
           PDF_NAME: ${{ needs.prepare.outputs.pdf_name }}
           TOTAL_SHOTS: ${{ needs.prepare.outputs.total_shots }}
+          GRID_PER_PAGE: ${{ github.event.inputs.grid_per_page || '6' }}
         run: |
           pip install -q pillow
           mkdir -p out/stills
@@ -921,15 +977,26 @@ jobs:
           rendered = [(r["idx"], float(r["startSec"]), float(r["endSec"]),
                        os.path.join("out/stills", r["file"])) for r in rendered]
 
-          pad = 28
-          header_h = 42
-          footer_h = 30
-          page_w = full_w * 2 + pad * 3
-          page_h = full_h + header_h + footer_h + pad * 2
-          total_pages = math.ceil(len(rendered) / 2)
+          per_page = int(os.environ.get("GRID_PER_PAGE") or "6")
+          if per_page == 9:
+              cols, rows, scale = 3, 3, 0.55
+          elif per_page == 6:
+              cols, rows, scale = 3, 2, 0.65
+          else:
+              cols, rows, scale = 2, 1, 1.0
+              per_page = 2
+
+          cell_w = int(round(full_w * scale))
+          cell_h = int(round(full_h * scale))
+          pad = 24
+          header_h = 38
+          footer_h = 34
+          page_w = cell_w * cols + pad * (cols + 1)
+          page_h = (cell_h + header_h) * rows + footer_h + pad * (rows + 1)
+          total_pages = math.ceil(len(rendered) / per_page)
 
           try:
-              font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 18)
+              font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 20 if cols >= 3 else 18)
           except Exception:
               font = ImageFont.load_default()
 
@@ -937,18 +1004,23 @@ jobs:
           for p_idx in range(total_pages):
               canvas = Image.new("RGB", (page_w, page_h), (42, 28, 19))
               draw = ImageDraw.Draw(canvas)
-              pair = rendered[p_idx * 2 : p_idx * 2 + 2]
-              for col, (sid, st, en, img_path) in enumerate(pair):
-                  x0 = pad + col * (full_w + pad)
-                  y0 = pad + header_h
-                  draw.text((x0, pad + 10), f"Shot #{sid}  ({st:.2f}s - {en:.2f}s)", fill=(245, 232, 206), font=font)
+              batch = rendered[p_idx * per_page : (p_idx + 1) * per_page]
+              for idx_in_page, (sid, st, en, img_path) in enumerate(batch):
+                  r = idx_in_page // cols
+                  c = idx_in_page % cols
+                  x0 = pad + c * (cell_w + pad)
+                  y_lbl = pad + r * (cell_h + header_h + pad)
+                  y0 = y_lbl + header_h
+                  draw.text((x0, y_lbl + 8), f"Shot #{sid} ({st:.2f}s-{en:.2f}s)", fill=(245, 232, 206), font=font)
                   img = Image.open(img_path).convert("RGB")
+                  if scale != 1.0:
+                      img = img.resize((cell_w, cell_h), Image.Resampling.LANCZOS)
                   canvas.paste(img, (x0, y0))
-              draw.text((page_w - 130, page_h - footer_h + 4), f"Page {p_idx + 1}/{total_pages}", fill=(210, 192, 165), font=font)
+              draw.text((page_w - 150, page_h - footer_h + 6), f"Page {p_idx + 1}/{total_pages}", fill=(210, 192, 165), font=font)
               pages.append(canvas)
 
           pdf_path = os.path.join("out", os.environ.get("PDF_NAME") or "contact_sheet_grid.pdf")
-          pages[0].save(pdf_path, save_all=True, append_images=pages[1:], resolution=300.0, quality=92)
+          pages[0].save(pdf_path, save_all=True, append_images=pages[1:], resolution=150.0, quality=88)
           print(f"✅ Contact sheet PDF saved: {pdf_path} ({total_pages} pages)")
 
           # সব স্টিল একসাথে ZIP (রিলিজে এক ক্লিকে ডাউনলোডের জন্য)
@@ -1184,6 +1256,7 @@ jobs:
           sparse-checkout: |
             /${{ needs.prepare.outputs.zip_file }}
             /shared_assets/
+            /shared_engine/
             /*Kaium*.ttf
             /*kaium*.ttf
       - name: Setup Node.js
@@ -1272,11 +1345,30 @@ jobs:
           echo "pdf_name=$PDF_NAME" >> $GITHUB_OUTPUT
           echo "📄 PDF-এর নাম হবে ZIP-এর নামে: $PDF_NAME"
           echo "✅ Detected Project Dir: $PROJECT_DIR ($PROJECT_NAME)"
-      - name: Inject Template Boilerplate & Shared Assets
+      - name: Inject Shared Core Engine (ZIP ফাইল থাকলে ZIP-টাই প্রাধান্য পাবে)
         run: |
-          mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public"
-
-          echo "✅ Self-contained ZIP mode: GitHub-এর template/ ও shared_assets/ ছাড়াই চলবে।"
+          mkdir -p "$PROJECT_DIR/src" "$PROJECT_DIR/public/sfx"
+          if [ -d "shared_engine" ]; then
+            python3 - << 'PYEOF'
+            import os, shutil
+            src_root = "shared_engine"
+            dst_root = os.environ["PROJECT_DIR"]
+            copied = []
+            for root, _, files in os.walk(src_root):
+                for fn in files:
+                    if fn == "README.md":
+                        continue
+                    rel = os.path.relpath(os.path.join(root, fn), src_root)
+                    dst = os.path.join(dst_root, rel)
+                    if not os.path.exists(dst):
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        shutil.copy2(os.path.join(root, fn), dst)
+                        copied.append(rel)
+            print(f"✅ Shared Engine injected ({len(copied)} files): {copied}")
+            PYEOF
+          else
+            echo "✅ Self-contained ZIP mode: shared_engine/ পাওয়া যায়নি, ZIP-এর ফাইল দিয়েই চলবে।"
+          fi
       - name: Install & Force-Lock Custom Bangla Font (Strong Fontconfig + Unshadow)
         run: |
           command -v fc-query >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq fontconfig)
