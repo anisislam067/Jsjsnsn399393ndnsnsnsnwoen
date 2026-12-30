@@ -252,7 +252,7 @@ jobs:
                         shutil.copy2(os.path.join(root, fn), dst)
                         copied.append(rel)
             print(f"✅ Shared Engine injected ({len(copied)} files): {copied}")
-            PYEOF
+          PYEOF
           else
             echo "✅ Self-contained ZIP mode: shared_engine/ পাওয়া যায়নি, ZIP-এর ফাইল দিয়েই চলবে।"
           fi
@@ -565,7 +565,7 @@ jobs:
                         shutil.copy2(os.path.join(root, fn), dst)
                         copied.append(rel)
             print(f"✅ Shared Engine injected ({len(copied)} files): {copied}")
-            PYEOF
+          PYEOF
           else
             echo "✅ Self-contained ZIP mode: shared_engine/ পাওয়া যায়নি, ZIP-এর ফাইল দিয়েই চলবে।"
           fi
@@ -1365,7 +1365,7 @@ jobs:
                         shutil.copy2(os.path.join(root, fn), dst)
                         copied.append(rel)
             print(f"✅ Shared Engine injected ({len(copied)} files): {copied}")
-            PYEOF
+          PYEOF
           else
             echo "✅ Self-contained ZIP mode: shared_engine/ পাওয়া যায়নি, ZIP-এর ফাইল দিয়েই চলবে।"
           fi
