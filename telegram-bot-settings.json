@@ -3,15 +3,6 @@
   "audio_channel_id": "-1005740527175",
   "runs": [
     {
-      "run_id": "52514444157",
-      "mode": "grid",
-      "zip": "chotobelar_bhalobasha_part1_v5_fixed.zip",
-      "chat_id": -1005788300892,
-      "message_id": 381,
-      "t0": 1798545024946,
-      "notified": true
-    },
-    {
       "run_id": "52587780776",
       "mode": "draft",
       "zip": "bekar_notun_shami_part1_remotion.zip",
@@ -181,6 +172,15 @@
       "message_id": 464,
       "t0": 1798652165444,
       "notified": true
+    },
+    {
+      "run_id": "52813715987",
+      "mode": "draft",
+      "zip": "chotobelar_bhalobasha_p1_remotion.zip",
+      "chat_id": -1005788300892,
+      "message_id": 468,
+      "t0": 1798655482914,
+      "notified": false
     }
   ],
   "main_group_id": "-1005788300892",
