@@ -3,15 +3,6 @@
   "audio_channel_id": "-1005740527175",
   "runs": [
     {
-      "run_id": "52587780776",
-      "mode": "draft",
-      "zip": "bekar_notun_shami_part1_remotion.zip",
-      "chat_id": -1005788300892,
-      "message_id": 393,
-      "t0": 1798569517781,
-      "notified": true
-    },
-    {
       "run_id": "52640479667",
       "mode": "draft",
       "zip": "bekar_notun_shami_part1_v2_fixed.zip",
@@ -181,6 +172,15 @@
       "message_id": 468,
       "t0": 1798655482914,
       "notified": true
+    },
+    {
+      "run_id": "52901721013",
+      "mode": "full",
+      "zip": "bekar_notun_shami_part1_1min_remotion.zip",
+      "chat_id": -1005788300892,
+      "message_id": 471,
+      "t0": 1798691413173,
+      "notified": false
     }
   ],
   "main_group_id": "-1005788300892",
