@@ -759,7 +759,7 @@ export const DirectionACharacter: React.FC<{
   const rArmD = `M ${rShX} ${shY.toFixed(1)} Q ${targetR.elX.toFixed(1)} ${targetR.elY.toFixed(1)} ${targetR.wrX.toFixed(1)} ${targetR.wrY.toFixed(1)}`;
   const lArmD = `M ${lShX} ${shY.toFixed(1)} Q ${targetL.elX.toFixed(1)} ${targetL.elY.toFixed(1)} ${targetL.wrX.toFixed(1)} ${targetL.wrY.toFixed(1)}`;
 
-  const lyingRot = spec.pose === 'lying' ? ' rotate(-90, 0, -90)' : '';
+  const lyingRot = spec.pose === 'lying' ? ' rotate(-90)' : '';
 
   return (
     <g
