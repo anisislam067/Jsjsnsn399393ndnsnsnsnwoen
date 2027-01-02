@@ -759,7 +759,7 @@ export const DirectionACharacter: React.FC<{
   const rArmD = `M ${rShX} ${shY.toFixed(1)} Q ${targetR.elX.toFixed(1)} ${targetR.elY.toFixed(1)} ${targetR.wrX.toFixed(1)} ${targetR.wrY.toFixed(1)}`;
   const lArmD = `M ${lShX} ${shY.toFixed(1)} Q ${targetL.elX.toFixed(1)} ${targetL.elY.toFixed(1)} ${targetL.wrX.toFixed(1)} ${targetL.wrY.toFixed(1)}`;
 
-  const lyingRot = spec.pose === 'lying' ? ' rotate(-90)' : '';
+  const lyingRot = spec.pose === 'lying' ? ' rotate(-90, 0, -90)' : '';
 
   return (
     <g
@@ -1075,6 +1075,9 @@ export const DirectionACharacter: React.FC<{
             strokeLinecap="round"
           />
         )}
+        {targetR.wrY < shY - 10 && (
+          <path d={`M ${targetR.elX.toFixed(1)} ${targetR.elY.toFixed(1)} L ${targetR.wrX.toFixed(1)} ${targetR.wrY.toFixed(1)}`} fill="none" stroke={cfg.skinTone} strokeWidth={armW - 1.5} strokeLinecap="round" />
+        )}
         <circle cx={targetR.wrX} cy={targetR.wrY} r={armW * 0.54} fill={cfg.skinTone} stroke={INK} strokeWidth="2.1" />
 
         {/* Left arm (viewer right) */}
@@ -1111,6 +1114,9 @@ export const DirectionACharacter: React.FC<{
             stroke={INK}
             strokeWidth="1.5"
           />
+        )}
+        {targetL.wrY < shY - 10 && (
+          <path d={`M ${targetL.elX.toFixed(1)} ${targetL.elY.toFixed(1)} L ${targetL.wrX.toFixed(1)} ${targetL.wrY.toFixed(1)}`} fill="none" stroke={cfg.skinTone} strokeWidth={armW - 1.5} strokeLinecap="round" />
         )}
         <circle cx={targetL.wrX} cy={targetL.wrY} r={armW * 0.54} fill={cfg.skinTone} stroke={INK} strokeWidth="2.1" />
 
